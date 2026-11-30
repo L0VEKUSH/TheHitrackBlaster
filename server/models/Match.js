@@ -4,7 +4,7 @@ const mongoose = require("mongoose");
 const nonNegativeIntegerField = (options = {}) => ({
   type: Number,
   min: 0,
-  validate: { validator: Number.isInteger, message: "{PATH} must be a whole number" },
+  validate: { validator: (v) => v == null || Number.isInteger(v), message: "{PATH} must be a whole number" },
   ...options,
 });
 
@@ -129,7 +129,7 @@ const inningsSchema = new mongoose.Schema({
     player:String,
     playerId: { type: String, default: "" },
     nameSnapshot: { type: String, default: "" },
-    wicketNum: nonNegativeIntegerField(),
+    wicketNum: nonNegativeIntegerField({ default: 0 }),
     eventId: { type: String, default: "" }
   }],
   partnerships: [{
@@ -146,7 +146,7 @@ const inningsSchema = new mongoose.Schema({
   currentBowlerId: { type: String, default: "" },
   currentOverStarted: { type: Boolean, default: false },
   overHistory: [{
-    over: nonNegativeIntegerField(),
+    over: nonNegativeIntegerField({ default: 0 }),
     runs: nonNegativeIntegerField({ default: 0 }),
     wickets: nonNegativeIntegerField({ default: 0 }),
     extras: nonNegativeIntegerField({ default: 0 }),
@@ -310,7 +310,8 @@ matchSchema.pre("validate", function (next) {
 matchSchema.virtual("teamScores").get(function () {
   const innings = [this.innings1, this.innings2].filter(Boolean);
   const scoreFor = (team) => {
-    const inn = innings.find((candidate) => candidate && candidate.battingTeam === team);
+    const normTeam = String(team == null ? "" : team).trim().toLowerCase();
+    const inn = innings.find((c) => c && (String(c.battingTeam).trim().toLowerCase() === normTeam || String(c.battingTeamId).trim().toLowerCase() === normTeam));
     if (!inn) return null;
     return {
       battingTeam: inn.battingTeam,

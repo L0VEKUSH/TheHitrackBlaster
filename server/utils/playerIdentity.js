@@ -125,8 +125,12 @@ function getMaxWicketsFromPlayingXI(playingXI, fallback = 10) {
 
 function getPlayingXIForTeam(match, team, { legacyFallback = true } = {}) {
   if (!match || !team) return null;
-  const isTeamA = team === match.teamA;
-  const isTeamB = team === match.teamB;
+  const norm = (v) => String(v == null ? "" : v).trim().toLowerCase();
+  const t = norm(team);
+  const aAliases = [norm(match.teamA), norm(match.teamAShort), norm(match.teamAId)].filter(Boolean);
+  const bAliases = [norm(match.teamB), norm(match.teamBShort), norm(match.teamBId)].filter(Boolean);
+  const isTeamA = aAliases.includes(t);
+  const isTeamB = bAliases.includes(t);
   if (!isTeamA && !isTeamB) return null;
 
   const configured = isTeamA ? match.teamAPlayingXI : match.teamBPlayingXI;

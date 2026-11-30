@@ -1099,8 +1099,10 @@ const deriveMatchState = (match, { maxWickets = 10, maxBalls = null } = {}) => {
     } else {
       match.status = "completed";
       match.phase = "finished";
+      const normTeam = (v) => String(v == null ? "" : v).trim().toLowerCase();
       const firstTeam = first.battingTeam || match.teamA;
-      const secondTeam = second.battingTeam || (firstTeam === match.teamA ? match.teamB : match.teamA);
+      const isFirstA = normTeam(firstTeam) === normTeam(match.teamA) || normTeam(firstTeam) === normTeam(match.teamAShort);
+      const secondTeam = second.battingTeam || (isFirstA ? match.teamB : match.teamA);
       if (chaseWon) match.result = `${secondTeam} won by ${Math.max(0, maxWickets - nonNegativeInteger(second.wickets))} wickets`;
       else if (first.runs > chaseRuns) match.result = `${firstTeam} won by ${first.runs - chaseRuns} runs`;
       else match.result = "Match tied";

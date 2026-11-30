@@ -229,6 +229,19 @@ export default function MatchDetailPage() {
                       ["Toss",   match.tossWinner ? `${match.tossWinner} won and chose to ${match.tossDecision}` : "—"],
                       ["Series", match.series || "—"],
                       ["Result", match.result || (match.status === "upcoming" ? "Match not started" : "—")],
+                      match.statistics?.manOfTheMatch?.name && ["Player of the Match", `${match.statistics.manOfTheMatch.name} ${match.statistics.manOfTheMatch.points != null ? `(${match.statistics.manOfTheMatch.points} pts)` : match.statistics.manOfTheMatch.reason ? `(${match.statistics.manOfTheMatch.reason})` : ""}`.trim()],
+                      match.statistics?.sixerKing?.name && (match.statistics.sixerKing.sixes > 0) && [
+                        "Sixer King",
+                        match.statistics.sixerKing.tiedNames?.length > 1
+                          ? `${match.statistics.sixerKing.tiedNames.join(" & ")} (${match.statistics.sixerKing.sixes} sixes each)`
+                          : `${match.statistics.sixerKing.name} (${match.statistics.sixerKing.sixes} sixes)`
+                      ],
+                      match.statistics?.fourKing?.name && (match.statistics.fourKing.fours > 0) && [
+                        "Four King",
+                        match.statistics.fourKing.tiedNames?.length > 1
+                          ? `${match.statistics.fourKing.tiedNames.join(" & ")} (${match.statistics.fourKing.fours} fours each)`
+                          : `${match.statistics.fourKing.name} (${match.statistics.fourKing.fours} fours)`
+                      ],
                     ].map(([k, v]) => v && (
                       <div key={k} className="flex gap-4 py-2 border-b border-gray-800/50 last:border-0">
                         <span className="text-gray-500 text-sm w-20 shrink-0">{k}</span>

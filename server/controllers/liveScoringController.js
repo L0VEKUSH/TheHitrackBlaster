@@ -59,13 +59,34 @@ const asyncHandler = (handler) => async (req, res) => {
   try {
     await handler(req, res);
   } catch (error) {
-    const status = error.status || (error instanceof ScoringError ? error.status : 500);
-    const message = status >= 500 ? "Unable to update the match" : error.message;
-    if (status >= 500) console.error("Live scoring mutation failed:", error.message);
+    let status = error.status || (error instanceof ScoringError ? error.status : null);
+    let code = error.code || "SCORING_ERROR";
+    let message = error.message;
+
+    if (!status) {
+      if (error.name === "ValidationError") {
+        status = 400;
+        code = "VALIDATION_ERROR";
+      } else if (error.name === "CastError") {
+        status = 400;
+        code = "INVALID_INPUT";
+      } else if (error.code === 11000) {
+        status = 409;
+        code = "DUPLICATE_KEY";
+      } else {
+        status = 500;
+      }
+    }
+
+    if (status >= 500) {
+      console.error("Live scoring mutation failed:", error.stack || error.message);
+      message = "Unable to update the match";
+    }
+
     res.status(status).json({
       success: false,
       message,
-      code: error.code || "SCORING_ERROR",
+      code,
       ...(error.details ? { details: error.details } : {}),
     });
   }
@@ -177,7 +198,15 @@ const saveMutation = async (match, context) => {
 
 const respondWithMatch = (res, match, extra = {}) => res.json({ success: true, match: serializeMatch(match), ...extra });
 
-const teamOpposite = (match, team) => team === match.teamA ? match.teamB : match.teamA;
+const teamOpposite = (match, team) => {
+  const norm = (v) => String(v == null ? "" : v).trim().toLowerCase();
+  const t = norm(team);
+  const aAliases = [norm(match?.teamA), norm(match?.teamAShort), norm(match?.teamAId)].filter(Boolean);
+  const bAliases = [norm(match?.teamB), norm(match?.teamBShort), norm(match?.teamBId)].filter(Boolean);
+  if (aAliases.includes(t)) return match?.teamB || "";
+  if (bAliases.includes(t)) return match?.teamA || "";
+  return team === match?.teamA ? (match?.teamB || "") : (match?.teamA || "");
+};
 
 const tournamentRuleSource = (match) => match?.tournament?.rulesConfig
   ? match.tournament
@@ -482,19 +511,31 @@ const scheduleDerivedRebuilds = (match, { refreshAggregates = false } = {}) => {
   });
 };
 
-const refreshCompletionStatistics = (match) => {
-  if (match.status !== "completed") return;
-  const legacy = require("./matchController");
-  if (typeof legacy.computeMatchStatistics === "function") legacy.computeMatchStatistics(match);
+const refreshLiveStatistics = (match) => {
+  try {
+    const legacy = require("./matchController");
+    if (typeof legacy.computeMatchStatistics === "function") legacy.computeMatchStatistics(match);
+  } catch (error) {
+    console.error("Post-score statistics computation failed:", error.message);
+  }
 };
 
 exports.setToss = asyncHandler(async (req, res) => {
   const loaded = await loadForMutation(req, "START_MATCH");
   if (loaded.duplicate) return respondWithMatch(res, loaded.match, { duplicate: true });
   const { match, context } = loaded;
-  const winner = cleanName(req.body.winner);
-  const decision = cleanName(req.body.decision);
-  if (![match.teamA, match.teamB].includes(winner)) throw httpError(400, "Toss winner must be one of the match teams", "INVALID_TOSS_WINNER");
+  const rawWinner = req.body.winner;
+  const decision = cleanName(req.body.decision).toLowerCase();
+  const norm = (v) => String(v == null ? "" : v).trim().toLowerCase();
+  const w = norm(rawWinner);
+  const aAliases = [norm(match.teamA), norm(match.teamAShort), norm(match.teamAId)].filter(Boolean);
+  const bAliases = [norm(match.teamB), norm(match.teamBShort), norm(match.teamBId)].filter(Boolean);
+
+  let winner = "";
+  if (aAliases.includes(w)) winner = match.teamA;
+  else if (bAliases.includes(w)) winner = match.teamB;
+  else throw httpError(400, "Toss winner must be one of the match teams", "INVALID_TOSS_WINNER");
+
   if (!["bat", "bowl"].includes(decision)) throw httpError(400, "Toss decision must be bat or bowl", "INVALID_TOSS_DECISION");
 
   if (match.innings1 || match.status !== "upcoming") {
@@ -661,8 +702,7 @@ exports.updateScore = asyncHandler(async (req, res) => {
   const after = match[key];
   const refreshAggregates = match.status === "completed";
   const isOverComplete = event.legalDelivery && after.balls > before.balls && after.balls % 6 === 0;
-  if (match.status !== "completed") match.statistics = {};
-  else refreshCompletionStatistics(match);
+  refreshLiveStatistics(match);
   const saved = await saveMutation(match, context);
   if (!saved.duplicate) {
     emitMatch(saved.match);
@@ -798,7 +838,7 @@ exports.addBowler = asyncHandler(async (req, res) => {
   });
   appendEvent(match, key, event);
   synchronizeMatch(match);
-  refreshCompletionStatistics(match);
+  refreshLiveStatistics(match);
   const saved = await saveMutation(match, context);
   if (!saved.duplicate) emitMatch(saved.match);
   respondWithMatch(res, saved.match, { duplicate: saved.duplicate });
@@ -821,7 +861,7 @@ exports.addCommentary = asyncHandler(async (req, res) => {
   });
   appendEvent(match, key, event);
   synchronizeMatch(match);
-  refreshCompletionStatistics(match);
+  refreshLiveStatistics(match);
   const saved = await saveMutation(match, context);
   if (!saved.duplicate) emitMatch(saved.match);
   respondWithMatch(res, saved.match, { duplicate: saved.duplicate });
@@ -859,8 +899,7 @@ exports.undoLastAction = asyncHandler(async (req, res) => {
   match.markModified(target.key);
   match.markModified("redoStack");
   synchronizeMatch(match);
-  if (match.status !== "completed") match.statistics = {};
-  else refreshCompletionStatistics(match);
+  refreshLiveStatistics(match);
   const saved = await saveMutation(match, context);
   if (!saved.duplicate) {
     emitMatch(saved.match);
@@ -891,7 +930,7 @@ exports.redoLastAction = asyncHandler(async (req, res) => {
   match.markModified(batch.key);
   match.markModified("redoStack");
   synchronizeMatch(match);
-  refreshCompletionStatistics(match);
+  refreshLiveStatistics(match);
   const saved = await saveMutation(match, context);
   if (!saved.duplicate) {
     emitMatch(saved.match);
@@ -1025,12 +1064,20 @@ exports.setManOfTheMatch = asyncHandler(async (req, res) => {
   }
 
   const statistics = clone(match.statistics) || {};
+  const matchedStatPlayer = Array.isArray(statistics.players)
+    ? statistics.players.find((p) => (p.playerId && p.playerId === selected?.playerId) || p.name === selected?.nameSnapshot)
+    : null;
+  const points = req.body.points != null
+    ? Number(req.body.points)
+    : (matchedStatPlayer?.points != null ? matchedStatPlayer.points : 0);
+
   statistics.manOfTheMatch = selected
     ? {
       playerId: selected.playerId,
       name: selected.nameSnapshot,
       nameSnapshot: selected.nameSnapshot,
-      reason,
+      points,
+      reason: reason || (points ? `${points} match pts` : "Selected by admin"),
       selectedByAdmin: true,
       selectedAt: new Date(),
     }

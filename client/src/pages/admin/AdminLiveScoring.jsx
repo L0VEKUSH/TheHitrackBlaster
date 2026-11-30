@@ -253,15 +253,17 @@ export default function AdminLiveScoring() {
       if (operationMatchId !== String(routeIdRef.current || "")) return null;
       const status = err.response?.status;
       const serverMessage = err.response?.data?.message;
-      if (status === 409 || !err.response) {
+      if (status === 409 || status >= 500 || !err.response) {
         const latest = await refetch();
         if (latest) matchRef.current = latest;
         options.onConflict?.(latest);
         flash(status === 409
           ? `${serverMessage || "Match state changed."} Latest state loaded.`
-          : latest
-            ? "Connection was interrupted. The authoritative match state was reloaded."
-            : "Connection was interrupted. Refresh before attempting another score.");
+          : status >= 500
+            ? `${serverMessage || "Server error."} Authoritative match state reloaded.`
+            : latest
+              ? "Connection was interrupted. The authoritative match state was reloaded."
+              : "Connection was interrupted. Refresh before attempting another score.");
       } else {
         flash(serverMessage || options.failureMessage || err.message || "Match update failed");
       }
@@ -1039,11 +1041,12 @@ export default function AdminLiveScoring() {
                   name,
                   nameSnapshot: name,
                   playerId,
+                  points,
                   reason,
                   ...metadata,
                 }),
                 {
-                  successMessage: name ? `🏆 Man of the Match set — ${name}` : "Man of the Match cleared",
+                  successMessage: name ? `🏆 Man of the Match set — ${name} (${points !== undefined ? `${points} pts` : ''})` : "Man of the Match cleared",
                   failureMessage: "Save failed",
                 },
               );
@@ -1070,7 +1073,14 @@ export default function AdminLiveScoring() {
                   <div className="flex items-center gap-3 mb-4 p-3 rounded-xl bg-yellow-500/10 border border-yellow-500/25">
                     <span className="text-2xl">🏆</span>
                     <div>
-                      <div className="text-yellow-400 font-black text-sm">{currentMoM.name}</div>
+                      <div className="text-yellow-400 font-black text-sm flex items-center gap-2">
+                        <span>{currentMoM.name}</span>
+                        {(currentMoM.points != null || currentMoM.reason?.includes("pts")) && (
+                          <span className="text-xs bg-yellow-400/20 text-yellow-300 px-2 py-0.5 rounded-full font-bold">
+                            {currentMoM.points != null ? `${currentMoM.points} pts` : currentMoM.reason}
+                          </span>
+                        )}
+                      </div>
                       <div className="text-yellow-600 text-[10px] font-bold uppercase tracking-wider">{currentMoM.reason || 'Man of the Match'}</div>
                     </div>
                     <button disabled={saving} onClick={() => saveMoM(null)} className="ml-auto text-[9px] text-gray-600 hover:text-red-400 font-bold uppercase transition-colors disabled:opacity-30">Clear</button>
@@ -1171,15 +1181,26 @@ export default function AdminLiveScoring() {
 
                 {/* Other awards */}
                 <div className="mt-4 pt-4 border-t border-white/5 space-y-2 text-xs">
-                  {statistics?.sixerKing?.name && (
+                  {statistics?.sixerKing?.name && (statistics?.sixerKing?.sixes || 0) > 0 && (
                     <div className="flex justify-between text-gray-400">
                       <span>💥 Sixer King</span>
                       <span className="text-white font-bold">
-                        {statistics?.sixerKing?.name} — {statistics?.sixerKing?.sixes ?? 0} sixes
+                        {statistics.sixerKing.tiedNames?.length > 1
+                          ? `${statistics.sixerKing.tiedNames.join(" & ")} — ${statistics.sixerKing.sixes} sixes each`
+                          : `${statistics.sixerKing.name} — ${statistics.sixerKing.sixes} sixes`}
                       </span>
                     </div>
                   )}
-                  {statistics?.fourKing?.name && <div className="flex justify-between text-gray-400"><span>🔥 Four King</span><span className="text-white font-bold">{statistics?.fourKing?.name} — {statistics?.fourKing?.fours ?? 0} fours</span></div>}
+                  {statistics?.fourKing?.name && (statistics?.fourKing?.fours || 0) > 0 && (
+                    <div className="flex justify-between text-gray-400">
+                      <span>🔥 Four King</span>
+                      <span className="text-white font-bold">
+                        {statistics.fourKing.tiedNames?.length > 1
+                          ? `${statistics.fourKing.tiedNames.join(" & ")} — ${statistics.fourKing.fours} fours each`
+                          : `${statistics.fourKing.name} — ${statistics.fourKing.fours} fours`}
+                      </span>
+                    </div>
+                  )}
                   {(statistics?.highestStrikeRate?.name || statistics?.bestStrikeRate?.name) && (
                     <div className="flex justify-between text-gray-400">
                       <span>⚡ Best SR</span>

@@ -556,9 +556,9 @@ exports.rebuildPlayerLeaderboards = async (tournamentId) => {
     });
 
     // Derive leaderboards
-    const overall = players.slice().sort((a,b) => b.points - a.points || b.wickets - a.wickets || b.runs - a.runs).slice(0,50);
-    const sixes = players.slice().sort((a,b) => b.sixes - a.sixes || b.runs - a.runs).slice(0,20);
-    const fours = players.slice().sort((a,b) => b.fours - a.fours || b.runs - a.runs).slice(0,20);
+    const overall = players.slice().filter(p => (p.points || 0) > 0).sort((a,b) => b.points - a.points || b.wickets - a.wickets || b.runs - a.runs).slice(0,50);
+    const sixes = players.slice().filter(p => (p.sixes || 0) > 0).sort((a,b) => b.sixes - a.sixes || b.runs - a.runs).slice(0,20);
+    const fours = players.slice().filter(p => (p.fours || 0) > 0).sort((a,b) => b.fours - a.fours || b.runs - a.runs).slice(0,20);
     const strike = players.slice().filter(p => p.balls >= 10).sort((a,b) => b.strikeRate - a.strikeRate).slice(0,20);
     const economy = players.slice().filter(p => p.ballsBowled >= 6).sort((a,b) => (a.economy === null ? 999 : a.economy) - (b.economy === null ? 999 : b.economy)).slice(0,20);
     const average = players.slice().filter(p => p.runs >= 20).sort((a,b) => b.average - a.average).slice(0,20);
@@ -726,39 +726,65 @@ function computeMatchStatistics(match) {
   }
 
   // Top performers
-  const sixerKing = playerList.slice().sort((a,b) => b.sixes - a.sixes || b.runs - a.runs)[0];
-  const fourKing = playerList.slice().sort((a,b) => b.fours - a.fours || b.runs - a.runs)[0];
-  const topScore = playerList.slice().sort((a,b) => b.runs - a.runs || b.strikeRate - a.strikeRate)[0];
+  const sixerCandidates = playerList.slice().filter(p => (p.sixes || 0) > 0);
+  const sixerKing = sixerCandidates.sort((a,b) => b.sixes - a.sixes || b.runs - a.runs)[0] || null;
+  const maxSixes = sixerKing?.sixes || 0;
+  const tiedSixerKings = maxSixes > 0 ? sixerCandidates.filter(p => p.sixes === maxSixes) : [];
+
+  const fourCandidates = playerList.slice().filter(p => (p.fours || 0) > 0);
+  const fourKing = fourCandidates.sort((a,b) => b.fours - a.fours || b.runs - a.runs)[0] || null;
+  const maxFours = fourKing?.fours || 0;
+  const tiedFourKings = maxFours > 0 ? fourCandidates.filter(p => p.fours === maxFours) : [];
+
+  const topScore = playerList.slice().filter(p => (p.runs || 0) > 0).sort((a,b) => b.runs - a.runs || b.strikeRate - a.strikeRate)[0] || null;
   const mostHundreds = playerList.slice().filter(p => p.runs >= 100).sort((a,b) => b.runs - a.runs || b.sixes - a.sixes)[0] || null;
   const mostFifties = playerList.slice().filter(p => p.runs >= 50).sort((a,b) => b.runs - a.runs || b.fours - a.fours)[0] || null;
   const mostThirties = playerList.slice().filter(p => p.runs >= 30 && p.runs < 50).sort((a,b) => b.runs - a.runs || b.fours - a.fours)[0] || null;
-  const mostFours = playerList.slice().sort((a,b) => b.fours - a.fours || b.runs - a.runs)[0];
-  const mostSixes = playerList.slice().sort((a,b) => b.sixes - a.sixes || b.runs - a.runs)[0];
-  const highestStrike = playerList.slice().filter(p => p.balls > 0).sort((a,b) => b.strikeRate - a.strikeRate || b.runs - a.runs)[0];
-  const mostWickets = playerList.slice().sort((a,b) => b.wickets - a.wickets || a.runsConceded - b.runsConceded)[0];
+  const mostFours = fourKing;
+  const mostSixes = sixerKing;
+  const highestStrike = playerList.slice().filter(p => p.balls > 0 && (p.runs || 0) > 0).sort((a,b) => b.strikeRate - a.strikeRate || b.runs - a.runs)[0] || null;
+  const mostWickets = playerList.slice().filter(p => (p.wickets || 0) > 0).sort((a,b) => b.wickets - a.wickets || a.runsConceded - b.runsConceded)[0] || null;
   const bestBowlingAverage = playerList.slice().filter(p => p.wickets > 0).sort((a,b) => (a.runsConceded / a.wickets) - (b.runsConceded / b.wickets) || b.wickets - a.wickets)[0] || null;
   const bestBowling = playerList.slice().filter(p => p.wickets > 0).sort((a,b) => b.wickets - a.wickets || a.runsConceded - b.runsConceded)[0] || null;
   const mostThreeWicketsHaul = playerList.slice().filter(p => p.wickets >= 3).sort((a,b) => b.wickets - a.wickets || a.runsConceded - b.runsConceded)[0] || null;
   const mostFiveWicketsHaul = playerList.slice().filter(p => p.wickets >= 5).sort((a,b) => b.wickets - a.wickets || a.runsConceded - b.runsConceded)[0] || null;
   const bestEconomy = playerList.slice().filter(p => p.ballsBowled >= 6).sort((a,b) => (a.economy === null ? 1 : a.economy) - (b.economy === null ? 1 : b.economy) || b.wickets - a.wickets)[0] || null;
-  const bestAverage = playerList.slice().filter(p => p.runs > 0).sort((a,b) => b.average - a.average || b.runs - a.runs)[0];
+  const bestAverage = playerList.slice().filter(p => p.runs > 0).sort((a,b) => b.average - a.average || b.runs - a.runs)[0] || null;
 
   // Man of the Match by points, tiebreaker wickets then runs
   const mom = playerList.slice().sort((a,b) => b.points - a.points || b.wickets - a.wickets || b.runs - a.runs)[0];
 
-  const performer = (player, fields) => player ? {
+  const performer = (player, fields, extra = {}) => player ? {
     playerId: player.playerId || "",
     _id: player.playerId || undefined,
     name: player.nameSnapshot || player.name,
     nameSnapshot: player.nameSnapshot || player.name,
     ...Object.fromEntries(fields.map((field) => [field, player[field]])),
+    ...extra,
   } : null;
+
+  const existingMoM = match.statistics?.manOfTheMatch;
+  let momSelection = null;
+  if (existingMoM?.selectedByAdmin) {
+    const matched = playerList.find((p) => (p.playerId && p.playerId === existingMoM.playerId) || p.name === existingMoM.name);
+    momSelection = {
+      ...existingMoM,
+      points: matched?.points != null ? matched.points : (existingMoM.points ?? 0),
+      reason: existingMoM.reason || (matched ? `${matched.points} match pts` : "Selected by admin"),
+    };
+  } else if (mom) {
+    momSelection = { ...performer(mom, ["points", "runs", "wickets"]), reason: mom.points, points: mom.points };
+  }
 
   const stats = {
     players: playerList,
-    manOfTheMatch: mom ? { ...performer(mom, ["points", "runs", "wickets"]), reason: mom.points } : null,
-    sixerKing: performer(sixerKing, ["sixes"]),
-    fourKing: performer(fourKing, ["fours"]),
+    manOfTheMatch: momSelection,
+    sixerKing: performer(sixerKing, ["sixes"], {
+      tiedNames: tiedSixerKings.length > 1 ? tiedSixerKings.map(p => p.nameSnapshot || p.name) : []
+    }),
+    fourKing: performer(fourKing, ["fours"], {
+      tiedNames: tiedFourKings.length > 1 ? tiedFourKings.map(p => p.nameSnapshot || p.name) : []
+    }),
     highestScore: performer(topScore, ["runs", "balls"]),
     bestBattingAverage: performer(bestAverage, ["average", "runs", "outs"]),
     bestStrikeRate: performer(highestStrike, ["strikeRate", "runs", "balls"]),

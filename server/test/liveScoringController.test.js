@@ -1239,4 +1239,131 @@ describe("liveScoringController without a database", { concurrency: false }, () 
       console.error = originalConsoleError;
     }
   });
+
+  test("live scoring calculates and populates player points and MOTM while match is live", async () => {
+    const document = makeLiveDocument();
+    await withFindById(async () => document, async () => {
+      const response = responseRecorder();
+      await liveScoringController.updateScore(scoreRequest({
+        actionId: "live-points-test-01",
+        expectedVersion: 0,
+        runs: 6,
+      }), response);
+
+      assert.equal(response.statusCode, 200);
+      const stats = response.body.match.statistics;
+      assert.ok(stats, "statistics object must exist");
+      assert.ok(Array.isArray(stats.players), "statistics.players must be an array");
+      assert.ok(stats.players.length > 0, "statistics.players must have scored players");
+      const striker = stats.players.find((p) => p.name === "Team A Batter 1");
+      assert.ok(striker, "striker must be present in player statistics");
+      assert.equal(striker.runs, 6);
+      assert.equal(striker.sixes, 1);
+      assert.ok(striker.points >= 8, "striker should have points for runs and sixes");
+      assert.ok(stats.manOfTheMatch, "manOfTheMatch candidate should be populated");
+      assert.equal(stats.manOfTheMatch.name, "Team A Batter 1");
+      assert.ok(stats.manOfTheMatch.points >= 8, "manOfTheMatch must show points");
+    });
+  });
+
+  test("setManOfTheMatch saves admin selection with points and reason", async () => {
+    const document = makeLiveDocument();
+    await withFindById(async () => document, async () => {
+      // First score a ball so players exist in statistics
+      const scoreResp = responseRecorder();
+      await liveScoringController.updateScore(scoreRequest({
+        actionId: "live-points-test-02",
+        expectedVersion: 0,
+        runs: 4,
+      }), scoreResp);
+      assert.equal(scoreResp.statusCode, 200);
+
+      const momResp = responseRecorder();
+      await liveScoringController.setManOfTheMatch(request({
+        headers: {
+          "Idempotency-Key": "set-mom-001",
+          "If-Match-Version": 1,
+        },
+        body: {
+          playerId: playerIdForName("Team A Batter 1"),
+          nameSnapshot: "Team A Batter 1",
+          points: 45,
+          reason: "45 match pts",
+        },
+      }), momResp);
+
+      assert.equal(momResp.statusCode, 200);
+      const mom = momResp.body.match.statistics.manOfTheMatch;
+      assert.ok(mom);
+      assert.equal(mom.name, "Team A Batter 1");
+      assert.equal(mom.points, 45);
+      assert.equal(mom.reason, "45 match pts");
+      assert.equal(mom.selectedByAdmin, true);
+    });
+  });
+
+  test("setToss supports case-insensitive and short-name team matching without duplicating scores", async () => {
+    const document = makeDocument({
+      teamA: "Red Lions",
+      teamB: "Blue Tigers",
+      teamAShort: "RED",
+      teamBShort: "BLU",
+      status: "upcoming",
+      phase: "upcoming",
+      innings1: null,
+      innings2: null,
+      __v: 0,
+    });
+    await withFindById(async () => document, async () => {
+      const response = responseRecorder();
+      await liveScoringController.setToss(request({
+        headers: {
+          "Idempotency-Key": "toss-shortname-001",
+          "If-Match-Version": 0,
+        },
+        body: {
+          winner: "BLU",
+          decision: "bat",
+        },
+      }), response);
+
+      assert.equal(response.statusCode, 200);
+      assert.equal(response.body.match.tossWinner, "Blue Tigers");
+      assert.equal(response.body.match.innings1.battingTeam, "Blue Tigers");
+      assert.equal(response.body.match.innings1.bowlingTeam, "Red Lions");
+    });
+  });
+
+  test("Sixer King is null when no sixes are scored, and populated only when sixes are hit", async () => {
+    const document = makeLiveDocument();
+    await withFindById(async () => document, async () => {
+      // Ball with 4 runs (four, no sixes)
+      const fourResp = responseRecorder();
+      await liveScoringController.updateScore(scoreRequest({
+        actionId: "sixer-king-test-01",
+        expectedVersion: 0,
+        runs: 4,
+      }), fourResp);
+
+      assert.equal(fourResp.statusCode, 200);
+      const statsAfterFour = fourResp.body.match.statistics;
+      assert.equal(statsAfterFour.sixerKing, null, "Sixer King must be null when 0 sixes have been hit");
+      assert.ok(statsAfterFour.fourKing, "Four King should be populated when a four is hit");
+      assert.equal(statsAfterFour.fourKing.fours, 1);
+
+      // Now hit a 6
+      const sixResp = responseRecorder();
+      await liveScoringController.updateScore(scoreRequest({
+        actionId: "sixer-king-test-02",
+        expectedVersion: 1,
+        runs: 6,
+      }), sixResp);
+
+      assert.equal(sixResp.statusCode, 200);
+      const statsAfterSix = sixResp.body.match.statistics;
+      assert.ok(statsAfterSix.sixerKing, "Sixer King must be populated after a six is hit");
+      assert.equal(statsAfterSix.sixerKing.name, "Team A Batter 1");
+      assert.equal(statsAfterSix.sixerKing.sixes, 1);
+    });
+  });
 });

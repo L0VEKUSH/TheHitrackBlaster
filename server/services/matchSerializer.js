@@ -54,10 +54,24 @@ const serializeMatch = (match) => {
   if (!plain) return null;
   plain.statistics = normalizeMatchStatistics(plain.statistics);
   const regulation = [plain.innings1, plain.innings2].filter(Boolean);
-  const findTeamScore = (team) => scoreProjection(regulation.find((innings) => innings.battingTeam === team));
+  const norm = (v) => String(v == null ? "" : v).trim().toLowerCase();
+  const findTeamScore = (team, side) => {
+    const suffix = side === "teamA" ? "A" : "B";
+    const aliases = new Set([
+      norm(team),
+      norm(plain[side]),
+      norm(plain[`${side}Id`]),
+      norm(plain[`team${suffix}Short`]),
+    ].filter(Boolean));
+    const inn = regulation.find((innings) => {
+      const ids = [norm(innings?.battingTeam), norm(innings?.battingTeamId)].filter(Boolean);
+      return ids.some((id) => aliases.has(id));
+    });
+    return scoreProjection(inn);
+  };
   plain.teamScores = {
-    teamA: { team: plain.teamA, score: findTeamScore(plain.teamA) },
-    teamB: { team: plain.teamB, score: findTeamScore(plain.teamB) },
+    teamA: { team: plain.teamA, score: findTeamScore(plain.teamA, "teamA") },
+    teamB: { team: plain.teamB, score: findTeamScore(plain.teamB, "teamB") },
   };
   plain.stateVersion = Number(plain.__v || 0);
   plain.lastEventSequence = Number(plain.eventSequence || 0);
@@ -81,7 +95,7 @@ const serializeMatch = (match) => {
     delete innings.historyBase;
     delete innings.historyBoundaryReason;
     delete innings.eventHistoryInitialized;
-    delete innings.currentOverStarted;
+    innings.currentOverStarted = Boolean(innings.currentOverStarted);
     delete innings.redoStack;
     delete innings.rulesVersion;
   }
