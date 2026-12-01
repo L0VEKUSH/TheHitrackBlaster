@@ -751,8 +751,11 @@ function computeMatchStatistics(match) {
   const bestEconomy = playerList.slice().filter(p => p.ballsBowled >= 6).sort((a,b) => (a.economy === null ? 1 : a.economy) - (b.economy === null ? 1 : b.economy) || b.wickets - a.wickets)[0] || null;
   const bestAverage = playerList.slice().filter(p => p.runs > 0).sort((a,b) => b.average - a.average || b.runs - a.runs)[0] || null;
 
-  // Man of the Match by points, tiebreaker wickets then runs
-  const mom = playerList.slice().sort((a,b) => b.points - a.points || b.wickets - a.wickets || b.runs - a.runs)[0];
+  // Man of the Match by positive points, tiebreaker wickets then runs
+  const mom = playerList
+    .slice()
+    .filter((p) => (Number(p?.points) || 0) > 0)
+    .sort((a, b) => (b.points || 0) - (a.points || 0) || (b.wickets || 0) - (a.wickets || 0) || (b.runs || 0) - (a.runs || 0))[0] || null;
 
   const performer = (player, fields, extra = {}) => player ? {
     playerId: player.playerId || "",
