@@ -5,14 +5,23 @@ import { matchAPI } from "../../services/api";
 import Spinner from "../../components/common/Spinner";
 import { StatusBadge, FormatBadge } from "../../components/common/Spinner";
 import dayjs from "dayjs";
+import {
+  applyMatchDeletionOutcomeToRows,
+  canDeleteMatch,
+  executeMatchDeletion,
+  reconcileMatchDeletion,
+} from "../../utils/matchDeletionOutcome.js";
 
 export default function AdminMatches() {
   const [matches, setMatches] = useState([]);
   const [loading, setLoading] = useState(true);
   const [status,  setStatus]  = useState("all");
   const [error, setError] = useState("");
+  const [deletionNotice, setDeletionNotice] = useState(null);
   const [reloadToken, setReloadToken] = useState(0);
   const [deletingId, setDeletingId] = useState("");
+  const [uncertainDeletionIds, setUncertainDeletionIds] = useState(() => new Set());
+  const [reconcilingId, setReconcilingId] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -40,15 +49,40 @@ export default function AdminMatches() {
     };
   }, [status, reloadToken]);
 
-  const remove = async (id) => {
-    if (deletingId || !window.confirm("Delete this match?")) return;
+  const applyDeletionOutcome = (id, outcome) => {
+    setMatches((current) => applyMatchDeletionOutcomeToRows(current, id, outcome));
+    setUncertainDeletionIds((current) => {
+      const next = new Set(current);
+      if (outcome.blockRetry) next.add(String(id));
+      else next.delete(String(id));
+      return next;
+    });
+    setDeletionNotice({ ...outcome, matchId: String(id) });
+  };
+
+  const reconcileDeletion = async (id, fallbackTournamentId = "") => {
+    if (reconcilingId) return;
+    setReconcilingId(String(id));
+    const outcome = await reconcileMatchDeletion(matchAPI.getById, id, fallbackTournamentId);
+    applyDeletionOutcome(id, outcome);
+    setReconcilingId("");
+  };
+
+  const remove = async (id, match) => {
+    if (!canDeleteMatch(matches, id, deletingId, uncertainDeletionIds) || !window.confirm("Delete this match?")) return;
     setDeletingId(id);
     setError("");
+    setDeletionNotice(null);
+    const fallbackTournamentId = match?.tournament?._id || match?.tournament || "";
     try {
-      await matchAPI.remove(id);
-      setMatches((current) => current.filter((match) => match._id !== id));
-    } catch (removeError) {
-      setError(removeError.response?.data?.message || removeError.message || "Unable to delete match");
+      const outcome = await executeMatchDeletion(
+        matchAPI.remove,
+        matchAPI.getById,
+        id,
+        fallbackTournamentId,
+        (uncertain) => applyDeletionOutcome(id, uncertain),
+      );
+      applyDeletionOutcome(id, outcome);
     } finally {
       setDeletingId("");
     }
@@ -79,6 +113,46 @@ export default function AdminMatches() {
         <div className="flex items-center justify-between gap-4 rounded-2xl border border-red-500/20 bg-red-500/10 px-5 py-4 text-sm text-red-200">
           <span>{error}. The last successfully loaded list is still shown.</span>
           <button type="button" onClick={() => setReloadToken((token) => token + 1)} className="font-black uppercase tracking-widest hover:text-white">Retry</button>
+        </div>
+      )}
+
+      {deletionNotice && (
+        <div
+          className={`space-y-3 rounded-2xl border px-5 py-4 text-sm ${
+            deletionNotice.kind === "rejected"
+              ? "border-red-500/20 bg-red-500/10 text-red-200"
+              : deletionNotice.kind === "deleted" || deletionNotice.kind === "deleted-pending" || deletionNotice.kind === "absent"
+                ? "border-amber-500/30 bg-amber-500/10 text-amber-100"
+                : "border-yellow-500/30 bg-yellow-500/10 text-yellow-100"
+          }`}
+          role={deletionNotice.kind === "rejected" ? "alert" : "status"}
+          aria-live="polite"
+        >
+          <p>{deletionNotice.message}</p>
+          {deletionNotice.pending?.length > 0 && (
+            <p>Still pending: {deletionNotice.pending.join(", ")}.</p>
+          )}
+          {deletionNotice.tournamentIds?.length > 0 && (
+            <div className="flex flex-wrap gap-x-5 gap-y-2 font-semibold">
+              {deletionNotice.tournamentIds.map((tournamentId) => (
+                <Link key={tournamentId} className="underline" to={`/tournaments/${tournamentId}`}>
+                  View affected tournament
+                </Link>
+              ))}
+            </div>
+          )}
+          {deletionNotice.needsReconciliation && (
+            <button
+              type="button"
+              disabled={reconcilingId === deletionNotice.matchId || deletingId === deletionNotice.matchId}
+              onClick={() => { void reconcileDeletion(deletionNotice.matchId, deletionNotice.tournamentIds?.[0]); }}
+              className="font-black uppercase tracking-widest underline disabled:opacity-50"
+            >
+              {reconcilingId === deletionNotice.matchId || deletingId === deletionNotice.matchId
+                ? "Checking match status…"
+                : "Retry match status check"}
+            </button>
+          )}
         </div>
       )}
 
@@ -133,7 +207,7 @@ export default function AdminMatches() {
                             className="h-10 px-5 rounded-xl bg-white/5 text-gray-400 text-[10px] font-black uppercase hover:text-white hover:bg-white/10 transition-all flex items-center">
                             Edit
                           </Link>
-                          <button disabled={Boolean(deletingId)} onClick={() => { void remove(m._id); }}
+                          <button disabled={!canDeleteMatch(matches, m._id, deletingId, uncertainDeletionIds)} onClick={() => { void remove(m._id, m); }}
                             className="w-10 h-10 rounded-xl bg-white/5 text-gray-600 hover:text-red-500 hover:bg-red-500/10 transition-all flex items-center justify-center disabled:cursor-not-allowed disabled:opacity-30">
                             ×
                           </button>

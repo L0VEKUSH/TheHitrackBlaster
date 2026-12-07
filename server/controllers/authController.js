@@ -48,25 +48,6 @@ exports.adminLogin = async (req, res) => {
   } catch (_err) { res.status(500).json({ success: false, message: "Unable to sign in" }); }
 };
 
-// POST /api/auth/unlock-secret
-exports.unlockSecret = async (req, res) => {
-  try {
-    const { key } = req.body;
-    if (!key) return res.status(400).json({ success: false, message: "Secret key is required" });
-
-    const secret = process.env.ABOUT_ME_SECRET;
-    if (!secret) return res.status(500).json({ success: false, message: "About Me secret is not configured" });
-
-    if (!secretsEqual(key, secret)) {
-      return res.status(403).json({ success: false, message: "Invalid unlock key" });
-    }
-
-    res.json({ success: true, unlocked: true });
-  } catch (_err) {
-    res.status(500).json({ success: false, message: "Unable to unlock content" });
-  }
-};
-
 // POST /api/auth/register
 exports.register = async (req, res) => {
   try {

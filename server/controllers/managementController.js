@@ -1,6 +1,7 @@
 // server/controllers/managementController.js
 const { Management } = require("../models/other");
-const { pick } = require("../utils/input");
+const { pick, validationStatus } = require("../utils/input");
+const { sendInternalError } = require("../utils/controllerError");
 
 const WRITABLE_FIELDS = ["name", "role", "image", "bio", "socialLinks", "displayOrder"];
 
@@ -9,7 +10,7 @@ exports.getManagementTeam = async (req, res) => {
     const team = await Management.find().sort({ displayOrder: 1, createdAt: 1 });
     res.json({ success: true, data: team });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    sendInternalError(res, "Load management team", err);
   }
 };
 
@@ -19,7 +20,7 @@ exports.getManagementMember = async (req, res) => {
     if (!member) return res.status(404).json({ success: false, message: "Member not found" });
     res.json({ success: true, data: member });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    sendInternalError(res, "Load management member", err);
   }
 };
 
@@ -28,7 +29,10 @@ exports.createManagementMember = async (req, res) => {
     const member = await Management.create(pick(req.body, WRITABLE_FIELDS));
     res.status(201).json({ success: true, data: member });
   } catch (err) {
-    res.status(400).json({ success: false, message: err.message });
+    if (validationStatus(err) === 400) {
+      return res.status(400).json({ success: false, message: "Invalid management member data" });
+    }
+    sendInternalError(res, "Create management member", err);
   }
 };
 
@@ -42,7 +46,10 @@ exports.updateManagementMember = async (req, res) => {
     if (!member) return res.status(404).json({ success: false, message: "Member not found" });
     res.json({ success: true, data: member });
   } catch (err) {
-    res.status(400).json({ success: false, message: err.message });
+    if (validationStatus(err) === 400) {
+      return res.status(400).json({ success: false, message: "Invalid management member data" });
+    }
+    sendInternalError(res, "Update management member", err);
   }
 };
 
@@ -52,6 +59,6 @@ exports.deleteManagementMember = async (req, res) => {
     if (!member) return res.status(404).json({ success: false, message: "Member not found" });
     res.json({ success: true, message: "Member removed" });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    sendInternalError(res, "Delete management member", err);
   }
 };

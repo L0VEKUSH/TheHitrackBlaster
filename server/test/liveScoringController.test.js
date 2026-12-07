@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const { after, describe, test } = require("node:test");
 const express = require("express");
 const jwt = require("jsonwebtoken");
+const mongoose = require("mongoose");
 
 const Match = require("../models/Match");
 const Player = require("../models/Player");
@@ -11,6 +12,7 @@ const { Admin } = require("../models/other");
 const playerController = require("../controllers/playerController");
 const liveScoringController = require("../controllers/liveScoringController");
 const matchRoutes = require("../routes/matchRoutes");
+const { classifyMatchResult } = require("../utils/matchResultClassification");
 const {
   BALL,
   ADD_BATTER,
@@ -52,7 +54,7 @@ const playingXIForNames = (names, substitutes = []) => ({
 // database job so this controller suite remains hermetic and never opens MongoDB.
 const originalRebuildAllPlayerStats = playerController.rebuildAllPlayerStats;
 const originalPlayerFindById = Player.findById;
-playerController.rebuildAllPlayerStats = async () => {};
+playerController.rebuildAllPlayerStats = async () => true;
 Player.findById = (playerId) => ({
   select() { return this; },
   async lean() {
@@ -1219,6 +1221,108 @@ describe("liveScoringController without a database", { concurrency: false }, () 
     });
   });
 
+  test("Super Over completion persists the final structured winner or tie and retains regulation result", async () => {
+    const regulationWinnerId = new mongoose.Types.ObjectId();
+    const regulationDecidedAt = new Date(FIXED_TIME);
+    const cases = [
+      { firstRuns: 5, secondRuns: 6, expected: "Team A", regulation: { type: "tie", method: "normal", winnerTeamNameSnapshot: null, winnerTeamId: regulationWinnerId, decidedAt: regulationDecidedAt } },
+      { firstRuns: 6, secondRuns: 5, expected: "Team B", regulation: { type: "tie", method: "normal", winnerTeamNameSnapshot: null } },
+      { firstRuns: 5, secondRuns: 5, expected: null, regulation: null },
+    ];
+
+    for (const [index, scenario] of cases.entries()) {
+      const regulationResult = scenario.regulation ? { ...scenario.regulation } : null;
+      const originalRegulationResult = regulationResult ? { ...regulationResult } : null;
+      const match = makeDocument({
+        status: "completed",
+        phase: "finished",
+        currentInnings: 2,
+        eventSequence: 20,
+        result: "Match tied",
+        resultData: regulationResult,
+        innings1: { battingTeam: "Team A", runs: 30, balls: 12, wickets: 2, isDone: true },
+        innings2: { battingTeam: "Team B", runs: 30, balls: 12, wickets: 2, isDone: true },
+        __v: 0,
+      });
+
+      await withFindById(async () => match, async () => {
+        const startResponse = responseRecorder();
+        await liveScoringController.startSuperOver(request({
+          headers: { "Idempotency-Key": `super-over-start-${index}-01`, "If-Match-Version": 0 },
+        }), startResponse);
+        assert.equal(startResponse.statusCode, 200);
+        assert.equal(startResponse.body.match.isSuperOver, true);
+        assert.equal(match.__v, 1);
+
+        const first = new EventHistory({
+          battingTeam: "Team B",
+          bowlingTeam: "Team A",
+          inningsNumber: 1,
+          startSequence: match.eventSequence,
+        });
+        first.ball({ batsmanRuns: scenario.firstRuns });
+        first.end();
+        const second = new EventHistory({
+          battingTeam: "Team A",
+          bowlingTeam: "Team B",
+          inningsNumber: 2,
+          startSequence: first.sequence,
+        });
+        second.ball({ batsmanRuns: scenario.secondRuns });
+        second.end();
+        match.superOverInnings1 = first.project();
+        match.superOverInnings2 = second.project({ target: scenario.firstRuns + 1 });
+        match.eventSequence = second.sequence;
+
+        const finishResponse = responseRecorder();
+        await liveScoringController.setMatchStatus(request({
+          headers: { "Idempotency-Key": `super-over-finish-${index}-01`, "If-Match-Version": match.__v },
+          body: { status: "completed" },
+        }), finishResponse);
+
+        assert.equal(finishResponse.statusCode, 200);
+        assert.equal(match.status, "completed");
+        assert.equal(match.phase, "finished");
+        assert.equal(match.resultData.method, "super-over");
+        assert.equal(match.resultData.type, scenario.expected ? "win" : "tie");
+        assert.equal(match.resultData.winnerTeamNameSnapshot, scenario.expected);
+        assert.deepEqual(match.resultData.regulationResultData, regulationResult || undefined);
+        if (index === 0) {
+          const preservedRegulationResult = match.resultData.regulationResultData;
+          assert.ok(preservedRegulationResult.winnerTeamId instanceof mongoose.Types.ObjectId);
+          assert.equal(preservedRegulationResult.winnerTeamId.toHexString(), regulationWinnerId.toHexString());
+          assert.ok(preservedRegulationResult.decidedAt instanceof Date);
+          assert.equal(preservedRegulationResult.decidedAt.getTime(), regulationDecidedAt.getTime());
+          assert.notStrictEqual(preservedRegulationResult, regulationResult);
+          assert.deepEqual(regulationResult, originalRegulationResult);
+        }
+
+        const reloaded = persistedFields(match);
+        const classification = classifyMatchResult(reloaded);
+        assert.equal(classification.kind, scenario.expected ? "win" : "tie");
+        assert.equal(classification.winner, scenario.expected);
+        const savedResult = {
+          ...match.resultData,
+          ...(match.resultData.regulationResultData
+            ? { regulationResultData: { ...match.resultData.regulationResultData } }
+            : {}),
+        };
+        const saveCount = match.saveCount;
+
+        const repeatedResponse = responseRecorder();
+        await liveScoringController.setMatchStatus(request({
+          headers: { "Idempotency-Key": `super-over-repeat-${index}-01`, "If-Match-Version": match.__v },
+          body: { status: "completed" },
+        }), repeatedResponse);
+        assert.equal(repeatedResponse.statusCode, 200);
+        assert.equal(repeatedResponse.body.idempotent, true);
+        assert.equal(match.saveCount, saveCount);
+        assert.deepEqual(match.resultData, savedResult);
+        await liveScoringController._test.waitForDerivedRebuilds();
+      });
+    }
+  });
+
   test("aggregate rebuild failures are isolated so player stats still refresh", async () => {
     await liveScoringController._test.waitForDerivedRebuilds();
     const matchController = require("../controllers/matchController");
@@ -1364,6 +1468,353 @@ describe("liveScoringController without a database", { concurrency: false }, () 
       assert.ok(statsAfterSix.sixerKing, "Sixer King must be populated after a six is hit");
       assert.equal(statsAfterSix.sixerKing.name, "Team A Batter 1");
       assert.equal(statsAfterSix.sixerKing.sixes, 1);
+    });
+  });
+
+  test("adding an incoming batter after a wicket refreshes statistics and saves the Match", async () => {
+    const history = new EventHistory({ battingTeam: "Team A", bowlingTeam: "Team B", inningsNumber: 1 });
+    history.ball({
+      isWicket: true,
+      wicketType: "bowled",
+      outPlayerName: "Team A Batter 1",
+      outPlayerId: playerIdForName("Team A Batter 1"),
+    });
+    const document = makeLiveDocument({
+      innings1: history.project(),
+      eventSequence: history.sequence,
+    });
+    const incomingName = "Team A Batter 3";
+    const incomingId = playerIdForName(incomingName);
+
+    await withFindById(async () => document, async () => {
+      const addRequest = request({
+        headers: {
+          "Idempotency-Key": "add-incoming-batter-001",
+          "If-Match-Version": 0,
+        },
+        body: { playerId: incomingId, nameSnapshot: incomingName },
+      });
+      addRequest.params.num = "1";
+      const response = responseRecorder();
+      await liveScoringController.addBatsman(addRequest, response);
+
+      assert.equal(response.statusCode, 200);
+      assert.equal(document.saveCount, 1);
+      const incoming = response.body.match.innings1.batsmen.find((batter) => batter.playerId === incomingId);
+      assert.ok(incoming);
+      assert.equal(incoming.isActive, true);
+      assert.equal(incoming.isStriker, true);
+      assert.ok(response.body.match.statistics.players.some((player) => player.playerId === incomingId));
+    });
+  });
+
+  test("retired-hurt return is rejected until a later wicket falls, then restores the batter without losing runs", async () => {
+    const history = new EventHistory({ battingTeam: "Team A", bowlingTeam: "Team B", inningsNumber: 1 });
+    history.ball({ batsmanRuns: 1 });
+    history.ball({ batsmanRuns: 2 });
+    history.ball({
+      isWicket: true,
+      wicketType: "retiredHurt",
+      outPlayerName: "Team A Batter 1",
+      outPlayerId: playerIdForName("Team A Batter 1"),
+      bowlerName: "",
+    });
+    const document = makeLiveDocument({
+      innings1: history.project(),
+      eventSequence: history.sequence,
+    });
+    const retiredPlayerId = playerIdForName("Team A Batter 1");
+    const retiredPlayerName = "Team A Batter 1";
+    const returnRequest = (actionId, expectedVersion) => {
+      const value = request({
+        headers: { "Idempotency-Key": actionId, "If-Match-Version": expectedVersion },
+        body: { playerId: retiredPlayerId, nameSnapshot: retiredPlayerName },
+      });
+      value.params.num = "1";
+      return value;
+    };
+
+    await withFindById(async () => document, async () => {
+      let response = responseRecorder();
+      await liveScoringController.addBatsman(returnRequest("retired-hurt-too-early", 0), response);
+      assert.equal(response.statusCode, 422);
+      assert.equal(response.body.code, "RETIRED_HURT_RETURN_NOT_ELIGIBLE");
+      assert.equal(document.saveCount, 0);
+      assert.equal(document.innings1.events.filter((event) => event.type === ADD_BATTER).length, 2);
+
+      const replacementName = "Team A Batter 3";
+      const replacementId = playerIdForName(replacementName);
+      const replacementRequest = request({
+        headers: { "Idempotency-Key": "retired-hurt-replacement", "If-Match-Version": 0 },
+        body: { playerId: replacementId, nameSnapshot: replacementName },
+      });
+      replacementRequest.params.num = "1";
+      response = responseRecorder();
+      await liveScoringController.addBatsman(replacementRequest, response);
+      assert.equal(response.statusCode, 200);
+      assert.equal(document.saveCount, 1);
+
+      response = responseRecorder();
+      await liveScoringController.updateScore(request({
+        headers: { "Idempotency-Key": "retired-hurt-following-wicket", "If-Match-Version": 1 },
+        body: {
+          inningsNum: 1,
+          batterName: "Team A Batter 2",
+          nonStrikerName: replacementName,
+          bowlerName: "Team B Bowler 1",
+          batsmanRuns: 0,
+          extraRuns: 0,
+          isWicket: true,
+          wicketType: "bowled",
+          outPlayerName: "Team A Batter 2",
+          outPlayerId: playerIdForName("Team A Batter 2"),
+        },
+      }), response);
+      assert.equal(response.statusCode, 200);
+      assert.equal(response.body.match.innings1.wickets, 1);
+      assert.equal(document.saveCount, 2);
+
+      response = responseRecorder();
+      await liveScoringController.addBatsman(returnRequest("retired-hurt-return", 2), response);
+      assert.equal(response.statusCode, 200);
+      assert.equal(document.saveCount, 3);
+      const returned = response.body.match.innings1.batsmen.find((batter) => batter.playerId === retiredPlayerId);
+      assert.equal(returned.isActive, true);
+      assert.equal(returned.isOut, false);
+      assert.equal(returned.dismissal, "");
+      assert.equal(returned.runs, 1);
+      assert.equal(returned.balls, 1);
+      assert.equal(response.body.match.innings1.runs, 3);
+      assert.equal(response.body.match.innings1.wickets, 1);
+      assert.equal(response.body.match.innings1.fallOfWickets.length, 1);
+    });
+  });
+
+  test("undo and redo of retired hurt restore the complete batter state without a wicket", async () => {
+    const history = new EventHistory({ battingTeam: "Team A", bowlingTeam: "Team B", inningsNumber: 1 });
+    history.ball({ batsmanRuns: 4 });
+    history.ball({
+      isWicket: true,
+      wicketType: "retiredHurt",
+      outPlayerName: "Team A Batter 1",
+      outPlayerId: playerIdForName("Team A Batter 1"),
+      bowlerName: "",
+    });
+    const document = makeLiveDocument({
+      innings1: history.project(),
+      eventSequence: history.sequence,
+    });
+    const before = JSON.parse(JSON.stringify(document.innings1));
+
+    await withFindById(async () => document, async () => {
+      let response = responseRecorder();
+      await liveScoringController.undoLastAction(request({
+        headers: { "Idempotency-Key": "undo-retired-hurt-action", "If-Match-Version": 0 },
+      }), response);
+      assert.equal(response.statusCode, 200);
+      assert.equal(response.body.match.innings1.wickets, 0);
+      assert.equal(response.body.match.innings1.runs, 4);
+      assert.equal(response.body.match.innings1.balls, 1);
+      assert.equal(response.body.match.innings1.fallOfWickets.length, 0);
+      const restored = response.body.match.innings1.batsmen.find((batter) => batter.name === "Team A Batter 1");
+      assert.equal(restored.isActive, true);
+      assert.equal(restored.isOut, false);
+      assert.equal(restored.runs, 4);
+      assert.equal(restored.balls, 1);
+
+      response = responseRecorder();
+      await liveScoringController.redoLastAction(request({
+        headers: { "Idempotency-Key": "redo-retired-hurt-action", "If-Match-Version": 1 },
+      }), response);
+      assert.equal(response.statusCode, 200);
+      assert.equal(response.body.match.innings1.wickets, 0);
+      assert.equal(response.body.match.innings1.runs, 4);
+      assert.equal(response.body.match.innings1.balls, 1);
+      assert.equal(response.body.match.innings1.fallOfWickets.length, 0);
+      const retired = response.body.match.innings1.batsmen.find((batter) => batter.name === "Team A Batter 1");
+      assert.equal(retired.isActive, false);
+      assert.equal(retired.isOut, false);
+      assert.equal(retired.dismissal, "retired hurt");
+      assert.equal(retired.runs, 4);
+      assert.equal(retired.balls, 1);
+      assert.equal(document.saveCount, 2);
+      assert.equal(before.batsmen[0].runs, 4);
+    });
+  });
+
+  test("declaring an innings refreshes match statistics and persists the completed innings", async () => {
+    const history = new EventHistory({ battingTeam: "Team A", bowlingTeam: "Team B", inningsNumber: 1 });
+    history.ball({ batsmanRuns: 6 });
+    const document = makeLiveDocument({
+      innings1: history.project(),
+      eventSequence: history.sequence,
+    });
+
+    await withFindById(async () => document, async () => {
+      const response = responseRecorder();
+      await liveScoringController.declareInnings(request({
+        headers: {
+          "Idempotency-Key": "declare-innings-0001",
+          "If-Match-Version": 0,
+        },
+        body: { inningsNum: 1, reason: "declared" },
+      }), response);
+
+      assert.equal(response.statusCode, 200);
+      assert.equal(document.saveCount, 1);
+      assert.equal(response.body.match.innings1.isDone, true);
+      assert.ok(response.body.match.innings2);
+      assert.equal(response.body.match.statistics.sixerKing.name, "Team A Batter 1");
+      assert.equal(response.body.match.statistics.sixerKing.sixes, 1);
+    });
+  });
+
+  test("first explicit match completion refreshes statistics and persists the final result", async () => {
+    const first = new EventHistory({ battingTeam: "Team A", bowlingTeam: "Team B", inningsNumber: 1 });
+    first.ball({ batsmanRuns: 6 });
+    first.end();
+    const second = new EventHistory({
+      battingTeam: "Team B",
+      bowlingTeam: "Team A",
+      inningsNumber: 2,
+      startSequence: first.sequence,
+    });
+    second.ball({ batsmanRuns: 4 });
+    second.ball({ batsmanRuns: 3 });
+    const document = makeDocument({
+      status: "live",
+      phase: "secondInnings",
+      currentInnings: 2,
+      eventSequence: second.sequence,
+      innings1: first.project(),
+      innings2: second.project({ target: 7 }),
+    });
+
+    await withFindById(async () => document, async () => {
+      const response = responseRecorder();
+      await liveScoringController.setMatchStatus(request({
+        headers: {
+          "Idempotency-Key": "finish-match-first-001",
+          "If-Match-Version": 0,
+        },
+        body: { status: "completed" },
+      }), response);
+
+      assert.equal(response.statusCode, 200);
+      assert.equal(document.saveCount, 1);
+      assert.equal(response.body.match.status, "completed");
+      assert.equal(response.body.match.innings2.runs, 7);
+      assert.equal(response.body.match.statistics.sixerKing.name, "Team A Batter 1");
+      assert.equal(response.body.match.statistics.sixerKing.sixes, 1);
+      await liveScoringController._test.waitForDerivedRebuilds();
+    });
+  });
+
+  test("a failed Match save during explicit completion is returned as an error", async () => {
+    const document = makeLiveDocument({}, async function failSave() {
+      throw new Error("simulated Match persistence failure");
+    });
+    const originalConsoleError = console.error;
+
+    try {
+      console.error = () => {};
+      await withFindById(async () => document, async () => {
+        const response = responseRecorder();
+        await liveScoringController.setMatchStatus(request({
+          headers: {
+            "Idempotency-Key": "finish-match-save-fail-01",
+            "If-Match-Version": 0,
+          },
+          body: { status: "completed", noResult: true },
+        }), response);
+
+        assert.equal(response.statusCode, 500);
+        assert.equal(response.body.success, false);
+        assert.equal(response.body.match, undefined);
+        assert.equal(document.saveCount, 1);
+        assert.equal(document.__v, 0);
+      });
+    } finally {
+      console.error = originalConsoleError;
+    }
+  });
+
+  test("six then wicket can be undone and redone independently without changing Sixer King count", async () => {
+    const document = makeLiveDocument();
+
+    await withFindById(async () => document, async () => {
+      let response = responseRecorder();
+      await liveScoringController.updateScore(scoreRequest({
+        actionId: "six-before-wicket-01",
+        expectedVersion: 0,
+        runs: 6,
+      }), response);
+      assert.equal(response.statusCode, 200);
+      assert.equal(response.body.match.statistics.sixerKing.name, "Team A Batter 1");
+      assert.equal(response.body.match.statistics.sixerKing.sixes, 1);
+
+      response = responseRecorder();
+      await liveScoringController.updateScore(request({
+        headers: {
+          "Idempotency-Key": "wicket-after-six-001",
+          "If-Match-Version": 1,
+        },
+        body: {
+          inningsNum: 1,
+          batterName: "Team A Batter 1",
+          nonStrikerName: "Team A Batter 2",
+          bowlerName: "Team B Bowler 1",
+          batsmanRuns: 0,
+          extraRuns: 0,
+          isWicket: true,
+          wicketType: "bowled",
+          outPlayerName: "Team A Batter 1",
+          outPlayerId: playerIdForName("Team A Batter 1"),
+        },
+      }), response);
+      assert.equal(response.statusCode, 200);
+      assert.equal(response.body.match.innings1.wickets, 1);
+      assert.equal(response.body.match.statistics.sixerKing.sixes, 1);
+
+      response = responseRecorder();
+      await liveScoringController.undoLastAction(request({
+        headers: { "Idempotency-Key": "undo-wicket-after-six-01", "If-Match-Version": 2 },
+      }), response);
+      assert.equal(response.statusCode, 200);
+      assert.equal(response.body.match.innings1.runs, 6);
+      assert.equal(response.body.match.innings1.wickets, 0);
+      assert.equal(response.body.match.innings1.balls, 1);
+      assert.equal(response.body.match.statistics.sixerKing.sixes, 1);
+
+      response = responseRecorder();
+      await liveScoringController.undoLastAction(request({
+        headers: { "Idempotency-Key": "undo-six-after-wicket-1", "If-Match-Version": 3 },
+      }), response);
+      assert.equal(response.statusCode, 200);
+      assert.equal(response.body.match.innings1.runs, 0);
+      assert.equal(response.body.match.innings1.wickets, 0);
+      assert.equal(response.body.match.innings1.balls, 0);
+      assert.equal(response.body.match.statistics.sixerKing, null);
+
+      response = responseRecorder();
+      await liveScoringController.redoLastAction(request({
+        headers: { "Idempotency-Key": "redo-six-after-wicket-01", "If-Match-Version": 4 },
+      }), response);
+      assert.equal(response.statusCode, 200);
+      assert.equal(response.body.match.innings1.runs, 6);
+      assert.equal(response.body.match.innings1.wickets, 0);
+      assert.equal(response.body.match.statistics.sixerKing.sixes, 1);
+
+      response = responseRecorder();
+      await liveScoringController.redoLastAction(request({
+        headers: { "Idempotency-Key": "redo-wicket-after-six-01", "If-Match-Version": 5 },
+      }), response);
+      assert.equal(response.statusCode, 200);
+      assert.equal(response.body.match.innings1.runs, 6);
+      assert.equal(response.body.match.innings1.wickets, 1);
+      assert.equal(response.body.match.statistics.sixerKing.name, "Team A Batter 1");
+      assert.equal(response.body.match.statistics.sixerKing.sixes, 1);
+      assert.equal(document.innings1.events.filter((event) => event.type === "BALL").length, 2);
     });
   });
 });

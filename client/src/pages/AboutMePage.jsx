@@ -1,29 +1,22 @@
 import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
-  FaGithub, FaLinkedin, FaInstagram, FaCode, FaGamepad, FaMusic, FaLock,
+  FaGithub, FaLinkedin, FaInstagram, FaCode, FaGamepad, FaMusic,
   FaHeart, FaPlus, FaArrowLeft, FaArrowRight, FaTimes, FaGift,
   FaRegSmileBeam, FaRegFrownOpen
 } from "react-icons/fa";
 import { GiCricketBat } from "react-icons/gi";
-import { authAPI, aboutMeAPI } from "../services/api";
+import { aboutMeAPI } from "../services/api";
 
-function SecretCard({ item }) {
-  const [showGate, setShowGate] = useState(false);
-  const [unlocked, setUnlocked] = useState(false);
+function AboutMeFeatureCard({ item }) {
   const [showStory, setShowStory] = useState(false);
   const [showProposal, setShowProposal] = useState(false);
   const [noCount, setNoCount] = useState(0);
   const [yesPressed, setYesPressed] = useState(false);
   const [noButtonPos, setNoButtonPos] = useState({ x: 0, y: 0 });
   const [currentPanel, setCurrentPanel] = useState(0);
-  const [pass, setPass] = useState("");
-  const [error, setError] = useState(false);
 
-  const resetLock = () => {
-    setUnlocked(false);
-    setShowGate(false);
-    setPass("");
+  const resetCard = () => {
     setShowStory(false);
     setShowProposal(false);
     setNoCount(0);
@@ -84,22 +77,6 @@ function SecretCard({ item }) {
   const nextPanel = () => setCurrentPanel((prev) => (prev + 1) % comicPanels.length);
   const prevPanel = () => setCurrentPanel((prev) => (prev - 1 + comicPanels.length) % comicPanels.length);
 
-  const checkPass = async (e) => {
-    e.preventDefault();
-    try {
-      const { data } = await authAPI.unlockAboutMe({ key: pass });
-      if (data?.success && data?.unlocked) {
-        setUnlocked(true);
-        if (item.isGift) setShowProposal(true);
-      } else {
-        throw new Error("Unlock failed");
-      }
-    } catch (err) {
-      setError(true);
-      setTimeout(() => setError(false), 2000);
-    }
-  };
-
   const getNoButtonText = () => {
     const phrases = [
       "No", "Are you sure?", "Think again!",
@@ -133,60 +110,7 @@ function SecretCard({ item }) {
     });
   };
 
-  // 1. Initial "Simple" State (Stealth)
-  if (item.isSecret && !unlocked && !showGate) {
-    return (
-      <motion.div
-        whileHover={{ y: -10 }}
-        onClick={() => setShowGate(true)}
-        className="p-10 rounded-[2.5rem] bg-white/5 border border-white/10 space-y-6 group hover:bg-brand-500/10 transition-all cursor-pointer shadow-premium"
-      >
-        <div className="w-16 h-16 rounded-2xl bg-brand-500/20 text-brand-500 flex items-center justify-center text-3xl group-hover:bg-brand-500 group-hover:text-white transition-all">
-          <FaGamepad />
-        </div>
-        <h3 className="text-2xl font-black uppercase tracking-tighter italic text-white">lish</h3>
-        <p className="text-gray-500 font-bold text-sm leading-relaxed uppercase tracking-widest">
-          The inspiration behind my journey.
-        </p>
-      </motion.div>
-    );
-  }
-
-  // 2. Password Gate State
-  if ((item.isSecret || item.isGift) && !unlocked && showGate) {
-    return (
-      <motion.div
-        initial={{ opacity: 0, scale: 0.95 }}
-        animate={{ opacity: 1, scale: 1 }}
-        className={`p-10 rounded-[2.5rem] bg-gray-900 border-2 ${item.isGift ? 'border-pink-500/50' : 'border-brand-500/50'} flex flex-col items-center justify-center space-y-6 text-center relative group`}
-      >
-        <div className={`w-16 h-16 rounded-2xl ${item.isGift ? 'bg-pink-500/10 text-pink-500' : 'bg-brand-500/10 text-brand-500'} flex items-center justify-center text-2xl`}>
-          <FaLock className={error ? "animate-bounce" : ""} />
-        </div>
-        <form onSubmit={checkPass} className="w-full space-y-4">
-          <input
-            type="password"
-            autoFocus
-            placeholder="Enter Key..."
-            value={pass}
-            onChange={(e) => setPass(e.target.value)}
-            className={`w-full bg-black/60 border ${error ? 'border-red-500' : 'border-white/20'} rounded-2xl px-6 py-4 text-sm text-center focus:outline-none focus:border-brand-500 transition-all text-white font-bold`}
-          />
-          <div className="flex gap-2">
-            <button type="button" onClick={() => setShowGate(false)} className="flex-1 text-[9px] font-black uppercase tracking-widest text-gray-500 hover:text-white transition-colors">
-              Cancel
-            </button>
-            <button type="submit" className={`flex-2 ${item.isGift ? 'bg-pink-500 shadow-glow-pink' : 'bg-brand-500 shadow-glow-orange'} text-white text-[10px] font-black uppercase tracking-widest px-6 py-3 rounded-xl hover:scale-105 transition-all`}>
-              Unlock
-            </button>
-          </div>
-        </form>
-      </motion.div>
-    );
-  }
-
-  // 3. Unlocked "Interactive" State (Lish)
-  if (item.isSecret && unlocked) {
+  if (item.isStory) {
     return (
       <div className="relative group">
         {/* Floating Heart Particles */}
@@ -328,7 +252,7 @@ function SecretCard({ item }) {
                     <button onClick={nextPanel} className="w-14 h-14 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center hover:bg-brand-500 transition-all text-white"><FaArrowRight /></button>
                   </div>
 
-                  <button onClick={resetLock} className="absolute top-8 right-8 text-gray-500 hover:text-white transition-colors"><FaTimes size={24} /></button>
+                  <button onClick={resetCard} className="absolute top-8 right-8 text-gray-500 hover:text-white transition-colors"><FaTimes size={24} /></button>
                 </div>
               </div>
             </motion.div>
@@ -338,13 +262,12 @@ function SecretCard({ item }) {
     );
   }
 
-  // 4. Gift Card State
   if (item.isGift) {
     return (
       <div className="relative group h-full">
         <motion.div
           whileHover={{ y: -10, scale: 1.05 }}
-          onClick={() => unlocked ? setShowProposal(true) : setShowGate(true)}
+          onClick={() => setShowProposal(true)}
           className="p-10 rounded-[2.5rem] bg-gradient-to-br from-pink-500/20 to-brand-500/20 border-2 border-pink-500/30 space-y-6 group hover:shadow-glow-pink transition-all cursor-pointer relative z-10 overflow-hidden h-full flex flex-col items-center justify-center text-center shadow-premium"
         >
           <div className="w-16 h-16 rounded-2xl bg-pink-500 text-white flex items-center justify-center text-3xl shadow-glow-pink animate-bounce">
@@ -373,7 +296,7 @@ function SecretCard({ item }) {
                     <motion.div initial={{ scale: 0 }} animate={{ scale: 1 }} className="text-8xl">💍</motion.div>
                     <h2 className="text-4xl font-black uppercase tracking-tighter italic text-brand-500">I Knew You'd Say Yes!</h2>
                     <p className="text-gray-400 font-bold uppercase tracking-widest text-xs">You've made me the happiest person alive.</p>
-                    <button onClick={resetLock} className="mt-8 bg-brand-500 text-white px-8 py-3 rounded-2xl font-black uppercase tracking-widest text-[10px]">Close</button>
+                    <button onClick={resetCard} className="mt-8 bg-brand-500 text-white px-8 py-3 rounded-2xl font-black uppercase tracking-widest text-[10px]">Close</button>
                   </div>
                 ) : (
                   <div className="space-y-8">
@@ -404,7 +327,7 @@ function SecretCard({ item }) {
                     </p>
                   </div>
                 )}
-                <button onClick={resetLock} className="absolute top-6 right-6 text-gray-600 hover:text-white"><FaTimes size={20} /></button>
+                <button onClick={resetCard} className="absolute top-6 right-6 text-gray-600 hover:text-white"><FaTimes size={20} /></button>
               </motion.div>
             </motion.div>
           )}
@@ -604,13 +527,13 @@ export default function AboutMePage() {
                 <p className="text-gray-400 text-sm leading-relaxed">{item.desc}</p>
               </div>
             ))}
-            <SecretCard key="secret" item={{
+            <AboutMeFeatureCard key="story" item={{
               title: "Lish",
               desc: "The inspiration and anime love that drives my creative journey and pursuit of excellence.",
               icon: <span className="text-red-500">❤️</span>,
-              isSecret: true
+              isStory: true
             }} />
-            <SecretCard key="gift" item={{
+            <AboutMeFeatureCard key="gift" item={{
               title: "Gift",
               desc: "A small surprise waiting to be unwrapped.",
               icon: <FaGift className="text-pink-500" />,

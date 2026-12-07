@@ -8,6 +8,8 @@ import dayjs from "dayjs";
 export default function AdminTournaments() {
   const [tournaments, setTournaments] = useState([]);
   const [loading,     setLoading]     = useState(true);
+  const [deleteError, setDeleteError] = useState("");
+  const [deletingId, setDeletingId] = useState("");
 
   const load = () => {
     setLoading(true);
@@ -18,7 +20,16 @@ export default function AdminTournaments() {
 
   const remove = async (id) => {
     if (!confirm("Delete this tournament?")) return;
-    await tournamentAPI.remove(id); load();
+    setDeletingId(id);
+    setDeleteError("");
+    try {
+      await tournamentAPI.remove(id);
+      load();
+    } catch (error) {
+      setDeleteError(error.response?.data?.message || "Tournament deletion could not be confirmed. Refresh the list and retry if needed.");
+    } finally {
+      setDeletingId("");
+    }
   };
 
   return (
@@ -30,6 +41,7 @@ export default function AdminTournaments() {
         </div>
         <Link to="/admin/tournaments/new" className="btn-primary">+ Add Tournament</Link>
       </div>
+      {deleteError && <p role="alert" className="rounded-lg border border-amber-500/40 bg-amber-950/40 px-4 py-3 text-sm text-amber-100">{deleteError}</p>}
       {loading ? <Spinner /> : (
         <div className="bg-gray-900 border border-gray-800 rounded-xl overflow-hidden">
           <div className="overflow-x-auto">
@@ -58,6 +70,11 @@ export default function AdminTournaments() {
                         <div>
                           <div className="font-semibold text-white">{t.name}</div>
                           {t.host && <div className="text-gray-500 text-xs">{t.host}</div>}
+                          {t.ambiguousLegacyMatchCount > 0 && (
+                            <div className="mt-1 max-w-md break-all text-xs text-amber-300" role="status">
+                              Ambiguous legacy match IDs need reconciliation: {t.ambiguousLegacyMatchIds.join(", ")}
+                            </div>
+                          )}
                         </div>
                       </div>
                     </td>
@@ -66,7 +83,7 @@ export default function AdminTournaments() {
                       {t.startDate ? dayjs(t.startDate).format("D MMM YY") : "—"}
                       {t.endDate ? ` → ${dayjs(t.endDate).format("D MMM YY")}` : ""}
                     </td>
-                    <td className="py-3 px-4 text-center text-gray-400 font-mono">{t.matches?.length || 0}</td>
+                    <td className="py-3 px-4 text-center text-gray-400 font-mono">{t.matchCount ?? t.matches?.length ?? 0}</td>
                     <td className="py-3 px-4 text-center">
                       <span className={`text-xs px-2 py-0.5 rounded font-semibold ${t.isActive ? "bg-green-900/40 text-green-400" : "bg-gray-700 text-gray-400"}`}>
                         {t.isActive ? "Active" : "Inactive"}
@@ -75,7 +92,9 @@ export default function AdminTournaments() {
                     <td className="py-3 px-4">
                       <div className="flex items-center justify-end gap-2">
                         <Link to={`/admin/tournaments/${t._id}/edit`} className="text-xs bg-gray-700 text-gray-300 hover:bg-gray-600 px-2 py-1 rounded">Edit</Link>
-                        <button onClick={() => remove(t._id)} className="text-xs bg-red-900/30 text-red-500 hover:bg-red-900 px-2 py-1 rounded">Delete</button>
+                        <button onClick={() => remove(t._id)} disabled={Boolean(deletingId)} className="text-xs bg-red-900/30 text-red-500 hover:bg-red-900 px-2 py-1 rounded disabled:opacity-50">
+                          {deletingId === t._id ? "Deleting…" : "Delete"}
+                        </button>
                       </div>
                     </td>
                   </tr>

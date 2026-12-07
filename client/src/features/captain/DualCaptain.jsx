@@ -36,12 +36,12 @@ export const DualCaptain = ({ event }) => {
                 <img 
                   src="/assets/batting_captain.png" 
                   alt="Batting Captain" 
-                  className="w-24 h-24 md:w-32 md:h-32 rounded-full border-4 border-blue-500 shadow-lg shadow-blue-500/50 object-cover bg-gray-900"
+                  className="w-24 h-24 md:w-32 md:h-32 rounded-full border-4 border-brand-400 object-cover bg-[#10243b]"
                 />
                 <motion.div 
                   initial={{ scale: 0 }}
                   animate={{ scale: 1 }}
-                  className="absolute -top-4 -right-4 bg-white text-black text-xs font-bold px-2 py-1 rounded-lg border-2 border-blue-500 shadow-sm"
+                  className="absolute -top-4 -right-4 bg-[#10243b] text-brand-200 text-xs font-bold px-2 py-1 rounded-lg border border-brand-400"
                 >
                   BAT CAPTAIN
                 </motion.div>
@@ -49,7 +49,7 @@ export const DualCaptain = ({ event }) => {
               <motion.div 
                 initial={{ y: 20, opacity: 0 }}
                 animate={{ y: 0, opacity: 1 }}
-                className="mt-4 bg-gray-900/90 backdrop-blur-md border border-blue-500/30 text-white px-4 py-2 rounded-2xl max-w-[200px] text-center text-sm font-medium shadow-xl"
+                className="mt-4 bg-[#10243b] border border-[#29415b] text-white px-4 py-2 rounded-xl max-w-[200px] text-center text-sm font-medium"
               >
                 {reactions.batting}
               </motion.div>
@@ -66,12 +66,12 @@ export const DualCaptain = ({ event }) => {
                 <img 
                   src="/assets/bowling_captain.png" 
                   alt="Bowling Captain" 
-                  className="w-24 h-24 md:w-32 md:h-32 rounded-full border-4 border-red-500 shadow-lg shadow-red-500/50 object-cover bg-gray-900"
+                  className="w-24 h-24 md:w-32 md:h-32 rounded-full border-4 border-blue-400 object-cover bg-[#10243b]"
                 />
                 <motion.div 
                   initial={{ scale: 0 }}
                   animate={{ scale: 1 }}
-                  className="absolute -top-4 -left-4 bg-white text-black text-xs font-bold px-2 py-1 rounded-lg border-2 border-red-500 shadow-sm"
+                  className="absolute -top-4 -left-4 bg-[#10243b] text-blue-200 text-xs font-bold px-2 py-1 rounded-lg border border-blue-400"
                 >
                   BOWL CAPTAIN
                 </motion.div>
@@ -79,7 +79,7 @@ export const DualCaptain = ({ event }) => {
               <motion.div 
                 initial={{ y: 20, opacity: 0 }}
                 animate={{ y: 0, opacity: 1 }}
-                className="mt-4 bg-gray-900/90 backdrop-blur-md border border-red-500/30 text-white px-4 py-2 rounded-2xl max-w-[200px] text-center text-sm font-medium shadow-xl"
+                className="mt-4 bg-[#10243b] border border-[#29415b] text-white px-4 py-2 rounded-xl max-w-[200px] text-center text-sm font-medium"
               >
                 {reactions.bowling}
               </motion.div>

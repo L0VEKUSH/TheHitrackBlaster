@@ -14,7 +14,10 @@ const pollSchema = new mongoose.Schema({
   type:       { type: String, enum: ["auto", "manual"], default: "manual" },
   overNumber: { type: Number, min: 0 },
   isResolved: { type: Boolean, default: false },
-  correctOptionId: { type: mongoose.Schema.Types.ObjectId }
+  correctOptionId: { type: mongoose.Schema.Types.ObjectId },
+  rewardStatus: { type: String, enum: ["unresolved", "pending", "completed"], default: "unresolved", select: false },
+  rewardedUserCount: { type: Number, min: 0, default: 0, select: false },
+  rewardsAppliedAt: { type: Date, select: false },
 }, { timestamps: true });
 
 pollSchema.path("options").validate(

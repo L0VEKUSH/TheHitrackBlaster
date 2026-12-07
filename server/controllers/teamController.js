@@ -2,6 +2,8 @@
 const { Team } = require("../models/other");
 const Match = require("../models/Match");
 const { escapeRegExp, pick, validationStatus } = require("../utils/input");
+const { sendInternalError } = require("../utils/controllerError");
+const { classifyMatchResult } = require("../utils/matchResultClassification");
 
 const WRITABLE_FIELDS = [
   "name", "shortName", "flag", "logo", "teamType", "coach", "captain",
@@ -12,51 +14,61 @@ const getTeamRankings = async ({ format = "T20I", limit = 20 }) => {
   const query = { status: "completed" };
   if (format) query.format = format.toUpperCase();
   const matches = await Match.find(query)
-    .select("teamA teamB innings1.battingTeam innings1.runs innings2.battingTeam innings2.runs")
+    .select("teamA teamB teamAShort teamBShort status phase result resultData.type resultData.method resultData.winnerTeamNameSnapshot resultData.winnerTeamName isSuperOver innings1.battingTeam innings1.runs innings1.isDone innings2.battingTeam innings2.runs innings2.isDone superOverInnings1.battingTeam superOverInnings1.runs superOverInnings1.isDone superOverInnings2.battingTeam superOverInnings2.runs superOverInnings2.isDone")
     .lean();
   const agg = {};
 
   const ensure = (name) => {
     if (!name) return null;
-    if (!agg[name]) agg[name] = { name, matches: 0, wins: 0, ties: 0, losses: 0, runsFor: 0, runsAgainst: 0, points: 0 };
+    if (!agg[name]) agg[name] = { name, matches: 0, wins: 0, ties: 0, noResults: 0, losses: 0, runsFor: 0, runsAgainst: 0, points: 0 };
     return agg[name];
   };
 
   matches.forEach((match) => {
+    const result = classifyMatchResult(match);
+    if (!["win", "tie", "no-result"].includes(result.kind)) return;
+
     const teamA = match.teamA;
     const teamB = match.teamB;
-    const runs = {};
-    if (match.innings1 && match.innings1.battingTeam) runs[match.innings1.battingTeam] = (runs[match.innings1.battingTeam] || 0) + (match.innings1.runs || 0);
-    if (match.innings2 && match.innings2.battingTeam) runs[match.innings2.battingTeam] = (runs[match.innings2.battingTeam] || 0) + (match.innings2.runs || 0);
-
-    const runsA = runs[teamA] || 0;
-    const runsB = runs[teamB] || 0;
-
     const a = ensure(teamA);
     const b = ensure(teamB);
     if (!a || !b) return;
 
     a.matches += 1;
     b.matches += 1;
+    if (result.kind === "no-result") {
+      a.noResults += 1;
+      b.noResults += 1;
+      return;
+    }
+
+    const runsA = result.scores?.teamA || 0;
+    const runsB = result.scores?.teamB || 0;
     a.runsFor += runsA;
     a.runsAgainst += runsB;
     b.runsFor += runsB;
     b.runsAgainst += runsA;
 
-    if (runsA > runsB) {
-      a.wins += 1; b.losses += 1;
-      a.points += 3;
-      const diff = runsA - runsB;
-      if (diff >= 100) a.points += 2; else if (diff >= 50) a.points += 1;
-    } else if (runsB > runsA) {
-      b.wins += 1; a.losses += 1;
-      b.points += 3;
-      const diff = runsB - runsA;
-      if (diff >= 100) b.points += 2; else if (diff >= 50) b.points += 1;
-    } else {
-      // tie / no result
+    if (result.kind === "tie") {
       a.ties += 1; b.ties += 1;
       a.points += 1; b.points += 1;
+      return;
+    }
+
+    const winner = result.winner === teamA ? a : b;
+    const loser = winner === a ? b : a;
+    winner.wins += 1;
+    loser.losses += 1;
+    winner.points += 3;
+    // Do not infer DLS or super-over margin bonuses from regulation innings.
+    if (!result.isDls && !match.isSuperOver && result.scores) {
+      const winnerRuns = winner === a ? runsA : runsB;
+      const loserRuns = winner === a ? runsB : runsA;
+      if (winnerRuns > loserRuns) {
+        const diff = winnerRuns - loserRuns;
+        if (diff >= 100) winner.points += 2;
+        else if (diff >= 50) winner.points += 1;
+      }
     }
   });
 
@@ -83,8 +95,10 @@ exports.getTeamRankings = async (req, res) => {
   try {
     const teams = await getTeamRankings(req.query);
     res.json({ success: true, teams });
-  } catch (err) { res.status(500).json({ success: false, message: err.message }); }
+  } catch (err) { sendInternalError(res, "Load team rankings", err); }
 };
+
+exports._test = { getTeamRankings };
 
 exports.getTeams = async (req, res) => {
   try {
@@ -94,7 +108,7 @@ exports.getTeams = async (req, res) => {
     if (search) query.name = new RegExp(escapeRegExp(String(search).slice(0, 100)), "i");
     const teams = await Team.find(query).sort({ name: 1 }).limit(250).lean();
     res.json({ success: true, teams });
-  } catch (err) { res.status(500).json({ success: false, message: err.message }); }
+  } catch (err) { sendInternalError(res, "Load teams", err); }
 };
 
 exports.getTeam = async (req, res) => {
@@ -104,7 +118,7 @@ exports.getTeam = async (req, res) => {
       .lean();
     if (!team) return res.status(404).json({ success: false, message: "Team not found" });
     res.json({ success: true, team });
-  } catch (err) { res.status(500).json({ success: false, message: err.message }); }
+  } catch (err) { sendInternalError(res, "Load team", err); }
 };
 
 exports.createTeam = async (req, res) => {
@@ -137,5 +151,5 @@ exports.deleteTeam = async (req, res) => {
     const team = await Team.findByIdAndDelete(req.params.id);
     if (!team) return res.status(404).json({ success: false, message: "Not found" });
     res.json({ success: true, message: "Deleted" });
-  } catch (err) { res.status(500).json({ success: false, message: err.message }); }
+  } catch (err) { sendInternalError(res, "Delete team", err); }
 };

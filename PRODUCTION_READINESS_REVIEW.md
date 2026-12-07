@@ -23,7 +23,7 @@ HiTrack is a full-stack cricket scoring platform with strong architectural found
 | **Required secrets defined** | ✅ | `JWT_SECRET`, `MONGO_URI` enforced; missing vars block production startup |
 | **Production secret validation** | ✅ | `validateProductionSecrets()` rejects short secrets, placeholders, and reused values |
 | **Separate dev/prod .env** | ✅ | Root `.env` and `server/.env` support layered config; example file guards placeholders |
-| **Optional features gated** | ✅ | `SETUP_SECRET`, `ABOUT_ME_SECRET` are optional; CORS debug disabled by default |
+| **Optional features gated** | ✅ | `SETUP_SECRET` is optional; CORS debug disabled by default |
 | **Database connection retry** | ✅ | Configurable `DB_RECONNECT_INTERVAL_MS` (default 15s) with exponential-style backoff |
 
 ### ✅ Build Artifacts
@@ -39,9 +39,9 @@ HiTrack is a full-stack cricket scoring platform with strong architectural found
 
 | Item | Status | Evidence |
 |------|--------|----------|
-| **Automatic backups** | ✅ | `backupManager.js`: configurable interval (default 15 min) + retention (default 5 backups) |
-| **Crash backups on error** | ✅ | `runDatabaseBackup()` called on uncaught exceptions and SIGTERM/SIGINT |
-| **Backup scripts available** | ✅ | `npm run backup:db`, `npm run restore:db` with dry-run and explicit `--apply` flag |
+| **Automatic backups** | ⚠️ | Disabled during backup safety remediation; off-site automation is not implemented |
+| **Crash backups on error** | ❌ | Live process lifecycle handlers do not run database dumps |
+| **Backup scripts available** | ⚠️ | Manual local backup remains; restore requires `--target-db` and `--confirm`, with dry-run support |
 | **Migration scripts ready** | ✅ | Player identity, playing XI, scoring events migrations with dry-run support |
 
 ### ✅ Health & Monitoring
@@ -50,8 +50,8 @@ HiTrack is a full-stack cricket scoring platform with strong architectural found
 |------|--------|----------|
 | **Health check endpoint** | ✅ | `GET /api/health` returns database state, uptime, and time |
 | **Memory monitoring** | ✅ | Configurable `MEMORY_WARNING_LIMIT_MB` (default 512 MB) with 60s interval checks |
-| **Process error handlers** | ✅ | `uncaughtException`, `unhandledRejection` logged + crash backup triggered |
-| **Graceful shutdown** | ✅ | 30s timeout for socket close, DB disconnect, and backup before force exit |
+| **Process error handlers** | ✅ | `uncaughtException`, `unhandledRejection` logged without initiating database dumps |
+| **Graceful shutdown** | ✅ | 30s timeout for connection close and DB disconnect; no backup is run during shutdown |
 
 ### 📋 Pre-Deployment Steps
 
@@ -94,7 +94,6 @@ HiTrack is a full-stack cricket scoring platform with strong architectural found
    - `ALLOWED_ORIGINS`: Comma-separated list of allowed frontend origins
    - `NODE_ENV`: `production`
    - `SETUP_SECRET`: (optional) For admin setup endpoint
-   - `ABOUT_ME_SECRET`: (optional) For about-me unlock endpoint
    - `GENERAL_RATE_LIMIT_MAX`: Set to expected concurrent viewer count (default 2000 per 15 min per IP)
 
 6. **CDN/Reverse proxy setup:**
@@ -122,7 +121,7 @@ HiTrack is a full-stack cricket scoring platform with strong architectural found
 | **Role validation** | ✅ | `protectAdmin` verifies `decoded.type === "admin"`; `superAdminOnly` checks role field |
 | **Active user check** | ✅ | Both `req.admin.isActive` and `req.user.isActive` validated after token decode |
 | **Token expiry** | ✅ | `JWT_EXPIRE` set in config (default `7d`); recommend shortening for high-security environments |
-| **Auth endpoint limits** | ✅ | Stricter rate limit (10 attempts/15 min) for login, admin setup, unlock-secret |
+| **Auth endpoint limits** | ✅ | Stricter rate limit (10 attempts/15 min) for registration, login, and admin setup |
 
 ### ✅ CORS & Origin Validation
 
@@ -169,9 +168,9 @@ HiTrack is a full-stack cricket scoring platform with strong architectural found
 | Category | Status | Details |
 |----------|--------|---------|
 | **Placeholder detection** | ✅ | `isPlaceholderSecret()` blocks: "replace-with", "change-me", "example-secret", "placeholder" |
-| **Secret strength** | ✅ | JWT_SECRET ≥32 chars; SETUP_SECRET ≥24 chars (if used); ABOUT_ME_SECRET ≥16 chars (if used) |
+| **Secret strength** | ✅ | JWT_SECRET ≥32 chars; SETUP_SECRET ≥24 chars (if used) |
 | **Secret reuse prevention** | ✅ | Production validation rejects identical values across JWT, SETUP, ABOUT_ME secrets |
-| **Optional secrets** | ✅ | SETUP_SECRET and ABOUT_ME_SECRET can be omitted entirely to disable those features |
+| **Optional secrets** | ✅ | SETUP_SECRET can be omitted to disable first-run admin setup |
 | **.env ignored** | ✅ | `.gitignore` prevents credential commits; `.env.example` is safe template |
 
 ### 📋 Hardening Recommendations (Optional Enhancements)
@@ -270,8 +269,8 @@ HiTrack is a full-stack cricket scoring platform with strong architectural found
 | **Superadmin role** | ✅ | Role-based; only superadmin can create/manage other admins |
 | **User management** | ✅ | User creation, activation, password changes via admin console |
 | **News/announcements** | ✅ | Full CRUD for match news, team updates |
-| **About-me page** | ✅ | Editable via unlock secret (`ABOUT_ME_SECRET`) |
-| **Database management** | ✅ | Scripts for backup/restore with explicit `--apply` flags |
+| **About-me page** | ✅ | Public content; edits require admin authorization |
+| **Database management** | ⚠️ | Manual local backup and guarded restore scripts; no automated off-site backup |
 
 ### ✅ API Design & Contracts
 
@@ -302,7 +301,7 @@ HiTrack is a full-stack cricket scoring platform with strong architectural found
 - [x] Player statistics and rankings
 - [x] Admin control panel
 - [x] Tournament rules configuration
-- [x] Database backup/restore automation
+- [ ] Automated off-site database backups
 - [x] Event-driven scoring with undo/redo
 - [x] Role-based access control
 - [x] Comprehensive error handling
@@ -317,7 +316,7 @@ HiTrack is a full-stack cricket scoring platform with strong architectural found
 1. **Optimistic concurrency:** Scoring mutations include version check; prevents lost updates when multiple admins score simultaneously
 2. **Event replay:** All matches can be rebuilt from immutable event history; no data loss even if middle-tier crashes
 3. **Graceful DB degradation:** API returns 503 when DB unavailable, not 5XX; auto-reconnect in background
-4. **Automatic backups:** Crash backups on uncaught exceptions; periodic retention backups every 15 minutes
+4. **Backup safety:** Manual local backups only; automatic scheduling and lifecycle-triggered dumps are disabled pending an independent off-site system
 5. **Identity safety:** Canonical player IDs with name snapshots prevent roster confusion
 6. **Secure setup flow:** One-time admin creation with `SETUP_SECRET`; cannot be repeated
 
@@ -330,7 +329,7 @@ HiTrack is a full-stack cricket scoring platform with strong architectural found
 1. **Token expiry:** Default 7 days is suitable for cricket tournaments but long-lived. Consider 1-hour + refresh token flow for high-security environments.
 2. **Audit logging:** Request logging is available but audit trail for sensitive operations (admin changes, scoring mutations) could be enhanced.
 3. **Geographic restrictions:** IP-based rate limiting does not account for proxies or NAT; implement user-based rate limits for future versions.
-4. **Backup storage:** Local filesystem backups only; S3 integration exists but requires env setup.
+4. **Backup storage:** Local filesystem backups only; S3 upload is not implemented, off-site storage is unconfigured, and Atlas backup status is unknown. MongoDB URIs are passed to Database Tools as process arguments (not logged), so run the scripts only on a trusted host. Restore accepts an operator-selected local path, copies and hashes it into a temporary snapshot before validation/execution, and requires `--allow-unverified` when no checksum manifest exists; manual backups do not currently create manifests. Snapshots and incomplete staging dumps are retained rather than recursively deleted because portable path-based cleanup cannot guarantee safety against same-account replacement races; automatic retention pruning is disabled. The default archive compressed-input and decompressed-byte limit is 512 MiB (`HITRACK_MAX_ARCHIVE_VALIDATION_BYTES`, capped at 8 GiB). The 120-second default timeout (`HITRACK_ARCHIVE_VALIDATION_TIMEOUT_MS`, capped at 600 seconds) covers only archive stream validation, not snapshot copying, file/manifest hashing, or `mongorestore`. Gzip validation checks decompression and trailer/CRC; uncompressed archive sections are not parsed and later truncation may go undetected. These checks do not prove restorability. POSIX snapshot modes are restrictive; Windows inherits the temporary directory ACL. Same-account processes remain within the local trust boundary, and Node does not detect every filesystem-specific reparse tag.
 5. **Admin audit trail:** No built-in log of who changed what and when; recommend adding `AuditLog` model for sensitive operations.
 
 ### Future Enhancement Ideas
@@ -448,7 +447,7 @@ HiTrack is a full-stack cricket scoring platform with strong architectural found
 
 ## Conclusion
 
-**HiTrack Blaster is production-ready.** The codebase demonstrates professional engineering practices across authentication, input validation, error handling, database management, and graceful degradation. All critical security checks pass. The event-driven scoring architecture is sound and tested. Automated backup and recovery systems are in place.
+**Production readiness requires a fresh review before deployment.** The codebase includes authentication, input validation, error handling, database management, and graceful degradation. Automated backups are currently disabled, off-site storage is not implemented or verified, and restore drills remain outstanding; do not treat backup and recovery as production-ready.
 
 Recommended next steps:
 1. Deploy to staging environment for 1-2 weeks

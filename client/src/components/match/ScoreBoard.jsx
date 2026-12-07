@@ -1,5 +1,6 @@
 // src/components/match/ScoreBoard.jsx
 import { getActiveInnings, getPreviousInnings } from "../../utils/matchSelectors";
+import { batterDisplayStatus } from "../../utils/battingStatus";
 
 export default function ScoreBoard({ match }) {
   if (!match) return null;
@@ -45,40 +46,37 @@ export default function ScoreBoard({ match }) {
       : null;
 
   return (
-    <div className="relative group overflow-hidden rounded-2xl">
-      {/* Background with subtle animation */}
-      <div className="absolute inset-0 bg-gradient-to-br from-brand-800 via-brand-900 to-black z-0" />
-      <div className="absolute inset-0 bg-[url('https://www.transparenttextures.com/patterns/carbon-fibre.png')] opacity-10 z-0" />
+    <div className="relative isolate overflow-hidden rounded-2xl border border-[#344c66] bg-[#10243b]">
       
       {/* Content */}
-      <div className="relative z-10 p-6 text-white backdrop-blur-sm">
+      <div className="relative z-10 p-4 text-white sm:p-6 lg:p-7">
         {/* Match title */}
-        <div className="flex justify-between items-start mb-4">
-          <div>
-            <div className="text-[10px] font-black text-brand-400 uppercase tracking-[0.2em] mb-1">
+        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0">
+            <div className="mb-1 text-[10px] font-black uppercase tracking-[0.2em] text-brand-300">
               {match.series || "Live Match"}
             </div>
-            <div className="text-lg font-black tracking-tight leading-none uppercase">
+            <div className="break-words text-base font-black uppercase leading-tight tracking-tight sm:text-lg">
               {match.matchTitle || `${match.teamA} vs ${match.teamB}`}
             </div>
-            <div className="text-[10px] opacity-40 mt-1 font-medium">{match.venue}</div>
+            {match.venue && <div className="mt-1 text-xs font-medium text-white/55">{match.venue}</div>}
           </div>
           {match.status === "live" && (
-            <div className="flex items-center gap-1.5 bg-red-500/10 border border-red-500/20 px-2 py-1 rounded-full">
-              <span className="w-1.5 h-1.5 bg-red-500 rounded-full animate-pulse" />
-              <span className="text-[10px] font-bold text-red-500 tracking-wider">LIVE</span>
+            <div className="flex items-center gap-1.5 bg-brand-500/15 border border-brand-400/30 px-2 py-1 rounded-full">
+              <span className="w-1.5 h-1.5 bg-brand-400 rounded-full animate-pulse" />
+              <span className="text-[10px] font-bold text-brand-200 tracking-wider">LIVE</span>
             </div>
           )}
         </div>
 
         {/* Score Display */}
-        <div className="flex items-center justify-between mt-6">
+        <div className="mt-5 flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex flex-col">
             <div className="flex items-baseline gap-2">
-              <span className="text-5xl font-black font-mono tracking-tighter">
+              <span className="font-mono text-4xl font-black tabular-nums tracking-tighter sm:text-5xl lg:text-6xl">
                 {inn?.runs ?? 0}
               </span>
-              <span className="text-2xl font-bold text-white/40">/{inn?.wickets ?? 0}</span>
+              <span className="text-xl font-bold text-white/50 sm:text-2xl">/{inn?.wickets ?? 0}</span>
             </div>
             <div className="flex items-center gap-2 mt-2">
               <span className="bg-white/10 px-2 py-0.5 rounded text-[10px] font-bold text-white/70 tracking-widest uppercase">
@@ -90,11 +88,11 @@ export default function ScoreBoard({ match }) {
             </div>
           </div>
 
-          <div className="text-right">
+          <div className="text-left sm:max-w-[52%] sm:text-right">
             {hasResult && (
-              <div className="space-y-1 text-right">
+              <div className="space-y-1 sm:text-right">
                 <div className="text-[10px] font-bold text-white/40 uppercase tracking-widest">Result</div>
-                <div className="text-2xl font-black text-brand-300 leading-tight">
+                <div className="break-words text-lg font-black leading-tight text-gray-200 sm:text-2xl">
                   {match.result}
                 </div>
               </div>
@@ -102,7 +100,7 @@ export default function ScoreBoard({ match }) {
             {!hasResult && match.currentInnings === 2 && targetValue > 0 && (
               <div className="space-y-1">
                 <div className="text-[10px] font-bold text-white/40 uppercase tracking-widest">To Win</div>
-                <div className="text-2xl font-black text-yellow-400 font-mono">
+                <div className="text-2xl font-black text-brand-300 font-mono">
                   {runsLeft}
                 </div>
                 <div className="text-[10px] text-white/60 uppercase tracking-[0.2em]">
@@ -129,24 +127,24 @@ export default function ScoreBoard({ match }) {
         </div>
 
         <div className="mt-6 grid gap-3 sm:grid-cols-3">
-          <div className="rounded-2xl border border-white/10 bg-white/5 p-3">
+          <div className="rounded-xl border border-[#29415b] bg-[#142b45] p-3">
             <div className="text-[10px] uppercase tracking-[0.3em] text-gray-400 font-black mb-2">Innings</div>
             <div className="text-sm text-white font-semibold">{inningsLabel}</div>
             <div className="text-[10px] text-gray-400 mt-1">{inn?.battingTeam || 'Batting'}</div>
           </div>
-          <div className="rounded-2xl border border-white/10 bg-white/5 p-3">
+          <div className="rounded-xl border border-[#29415b] bg-[#142b45] p-3">
             <div className="text-[10px] uppercase tracking-[0.3em] text-gray-400 font-black mb-2">Extras</div>
             <div className="text-2xl font-black text-brand-300">{extrasLabel}</div>
             <div className="text-[10px] text-gray-400 mt-1">{inn?.extras ? 'Recorded extras' : 'No extras yet'}</div>
           </div>
-          <div className="rounded-2xl border border-white/10 bg-white/5 p-3">
+          <div className="rounded-xl border border-[#29415b] bg-[#142b45] p-3">
             <div className="text-[10px] uppercase tracking-[0.3em] text-gray-400 font-black mb-2">Partnership</div>
             <div className="text-sm text-white font-semibold">{partnershipText || 'N/A'}</div>
           </div>
         </div>
 
         {(lastFall || (match.currentInnings === 2 && targetValue > 0)) && (
-          <div className="mt-6 rounded-2xl border border-white/10 bg-black/30 p-4 text-sm text-gray-200">
+          <div className="mt-6 rounded-xl border border-[#29415b] bg-[#0b1d32] p-4 text-sm text-gray-200">
             {match.currentInnings === 2 && targetValue > 0 && (
               <div className="mb-2">
                 <span className="font-bold text-white">Chase Target:</span> {targetValue} runs
@@ -163,16 +161,16 @@ export default function ScoreBoard({ match }) {
 
         {/* Recent Balls Strip */}
         {match.recentBalls?.length > 0 && (
-          <div className="mt-8 flex items-center justify-between border-t border-white/5 pt-4">
+          <div className="mt-6 flex items-center justify-between border-t border-white/10 pt-4 sm:mt-8" aria-label="Recent balls">
             <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-hide">
               {match.recentBalls.slice(-8).map((b, i) => (
                 <div key={i} className={`
                   shrink-0 w-8 h-8 flex items-center justify-center rounded-xl font-black text-[10px]
                   transition-all duration-300 hover:scale-110
                   ${
-                    b === "W"  ? "bg-red-500 text-white shadow-lg shadow-red-500/40" :
-                    b === "4"  ? "bg-blue-500 text-white shadow-lg shadow-blue-500/40" :
-                    b === "6"  ? "bg-yellow-400 text-black shadow-lg shadow-yellow-500/40" :
+                    b === "W"  ? "bg-red-500 text-white" :
+                    b === "4"  ? "bg-blue-500 text-white" :
+                    b === "6"  ? "bg-brand-400 text-[#07182d]" :
                     b === "0" || b === "•" ? "bg-white/5 text-white/40 border border-white/5" :
                     "bg-white/10 text-white border border-white/10"
                   }
@@ -185,9 +183,6 @@ export default function ScoreBoard({ match }) {
         )}
       </div>
 
-      {/* Decorative Elements */}
-      <div className="absolute top-0 right-0 w-32 h-32 bg-brand-500/10 blur-[60px] rounded-full -translate-y-1/2 translate-x-1/2" />
-      <div className="absolute bottom-0 left-0 w-32 h-32 bg-purple-500/10 blur-[60px] rounded-full translate-y-1/2 -translate-x-1/2" />
     </div>
   );
 }
@@ -195,26 +190,27 @@ export default function ScoreBoard({ match }) {
 // src/components/match/BattingTable.jsx
 export function BattingTable({ batsmen = [] }) {
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-sm">
+    <div className="max-w-full overflow-x-auto overscroll-x-contain" tabIndex={0} aria-label="Scrollable batting statistics">
+      <table className="w-full min-w-[430px] text-xs sm:text-sm">
         <thead>
-          <tr className="border-b border-gray-800 text-gray-400 text-xs uppercase">
-            <th className="text-left py-2 px-3 font-semibold">Batsman</th>
-            <th className="py-2 px-3 text-center font-semibold">R</th>
-            <th className="py-2 px-3 text-center font-semibold">B</th>
-            <th className="py-2 px-3 text-center font-semibold">4s</th>
-            <th className="py-2 px-3 text-center font-semibold">6s</th>
-            <th className="py-2 px-3 text-center font-semibold">SR</th>
+          <tr className="border-b border-[#29415b] text-gray-300 text-xs uppercase">
+            <th className="min-w-36 py-2 px-2 text-left font-semibold sm:px-3">Batsman</th>
+            <th className="py-2 px-2 text-center font-semibold sm:px-3">R</th>
+            <th className="py-2 px-2 text-center font-semibold sm:px-3">B</th>
+            <th className="py-2 px-2 text-center font-semibold sm:px-3">4s</th>
+            <th className="py-2 px-2 text-center font-semibold sm:px-3">6s</th>
+            <th className="py-2 px-2 text-center font-semibold sm:px-3">SR</th>
           </tr>
         </thead>
         <tbody>
           {batsmen.map((b, i) => {
             const sr = b.balls > 0 ? ((b.runs / b.balls) * 100).toFixed(1) : "0.0";
+            const displayStatus = batterDisplayStatus(b);
             return (
               <tr key={i}
-                className={`border-b border-gray-800/50 ${b.isStriker ? "bg-gray-800/40" : ""}`}
+              className={`border-b border-[#29415b]/70 ${b.isStriker ? "bg-[#18304a]" : ""}`}
               >
-                <td className="py-2.5 px-3">
+                <td className="py-2.5 px-2 sm:px-3">
                   <div className="flex items-center gap-1">
                     <span className={`font-semibold ${b.isOut ? "text-gray-500" : "text-white"}`}>
                       {b.name}
@@ -223,15 +219,17 @@ export function BattingTable({ batsmen = [] }) {
                       <span className="text-brand-400 text-xs">🏏</span>
                     )}
                   </div>
-                  {b.isOut && (
-                    <div className="text-gray-500 text-xs mt-0.5">{b.dismissal || "out"}</div>
+                  {displayStatus && (
+                    <div className={`${b.isOut ? "text-gray-500" : "text-orange-300"} text-xs mt-0.5`}>
+                      {displayStatus}
+                    </div>
                   )}
                 </td>
-                <td className="py-2.5 px-3 text-center font-bold text-white">{b.runs}</td>
-                <td className="py-2.5 px-3 text-center text-gray-400">{b.balls}</td>
-                <td className="py-2.5 px-3 text-center text-gray-400">{b.fours}</td>
-                <td className="py-2.5 px-3 text-center text-gray-400">{b.sixes}</td>
-                <td className="py-2.5 px-3 text-center text-gray-400 font-mono text-xs">{sr}</td>
+                <td className="py-2.5 px-2 text-center font-bold text-white sm:px-3">{b.runs}</td>
+                <td className="py-2.5 px-2 text-center text-gray-400 sm:px-3">{b.balls}</td>
+                <td className="py-2.5 px-2 text-center text-gray-400 sm:px-3">{b.fours}</td>
+                <td className="py-2.5 px-2 text-center text-gray-400 sm:px-3">{b.sixes}</td>
+                <td className="py-2.5 px-2 text-center font-mono text-xs text-gray-400 sm:px-3">{sr}</td>
               </tr>
             );
           })}
@@ -247,16 +245,16 @@ export function BattingTable({ batsmen = [] }) {
 // src/components/match/BowlingTable.jsx
 export function BowlingTable({ bowlers = [] }) {
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-sm">
+    <div className="max-w-full overflow-x-auto overscroll-x-contain" tabIndex={0} aria-label="Scrollable bowling statistics">
+      <table className="w-full min-w-[400px] text-xs sm:text-sm">
         <thead>
-          <tr className="border-b border-gray-800 text-gray-400 text-xs uppercase">
-            <th className="text-left py-2 px-3 font-semibold">Bowler</th>
-            <th className="py-2 px-3 text-center font-semibold">O</th>
-            <th className="py-2 px-3 text-center font-semibold">M</th>
-            <th className="py-2 px-3 text-center font-semibold">R</th>
-            <th className="py-2 px-3 text-center font-semibold">W</th>
-            <th className="py-2 px-3 text-center font-semibold">Eco</th>
+          <tr className="border-b border-[#29415b] text-gray-300 text-xs uppercase">
+            <th className="min-w-32 py-2 px-2 text-left font-semibold sm:px-3">Bowler</th>
+            <th className="py-2 px-2 text-center font-semibold sm:px-3">O</th>
+            <th className="py-2 px-2 text-center font-semibold sm:px-3">M</th>
+            <th className="py-2 px-2 text-center font-semibold sm:px-3">R</th>
+            <th className="py-2 px-2 text-center font-semibold sm:px-3">W</th>
+            <th className="py-2 px-2 text-center font-semibold sm:px-3">Eco</th>
           </tr>
         </thead>
         <tbody>
@@ -266,13 +264,13 @@ export function BowlingTable({ bowlers = [] }) {
             const eco   = b.balls > 0
               ? (b.runs / (b.balls / 6)).toFixed(2) : "0.00";
             return (
-              <tr key={i} className="border-b border-gray-800/50">
-                <td className="py-2.5 px-3 font-semibold text-white">{b.name}</td>
-                <td className="py-2.5 px-3 text-center text-gray-400 font-mono text-xs">{overs}</td>
-                <td className="py-2.5 px-3 text-center text-gray-400">{b.maidens}</td>
-                <td className="py-2.5 px-3 text-center text-gray-400">{b.runs}</td>
-                <td className="py-2.5 px-3 text-center font-bold text-white">{b.wickets}</td>
-                <td className="py-2.5 px-3 text-center text-gray-400 font-mono text-xs">{eco}</td>
+              <tr key={i} className="border-b border-[#29415b]/70">
+                <td className="py-2.5 px-2 font-semibold text-white sm:px-3">{b.name}</td>
+                <td className="py-2.5 px-2 text-center font-mono text-xs text-gray-400 sm:px-3">{overs}</td>
+                <td className="py-2.5 px-2 text-center text-gray-400 sm:px-3">{b.maidens}</td>
+                <td className="py-2.5 px-2 text-center text-gray-400 sm:px-3">{b.runs}</td>
+                <td className="py-2.5 px-2 text-center font-bold text-white sm:px-3">{b.wickets}</td>
+                <td className="py-2.5 px-2 text-center font-mono text-xs text-gray-400 sm:px-3">{eco}</td>
               </tr>
             );
           })}
@@ -288,18 +286,18 @@ export function BowlingTable({ bowlers = [] }) {
 export function FallOfWickets({ fallOfWickets = [] }) {
   if (!fallOfWickets.length) {
     return (
-      <div className="rounded-2xl border border-gray-800/50 bg-white/5 p-4 text-sm text-gray-400">
+      <div className="rounded-xl border border-[#29415b] bg-[#142b45] p-4 text-sm text-gray-300">
         No fall of wickets recorded yet.
       </div>
     );
   }
 
   return (
-    <div className="rounded-2xl border border-gray-800/50 bg-white/5 p-4">
+    <div className="rounded-xl border border-[#29415b] bg-[#142b45] p-4">
       <div className="text-[10px] uppercase tracking-[0.3em] text-gray-400 font-black mb-3">Fall of Wickets</div>
       <div className="grid gap-2 text-sm text-white">
         {fallOfWickets.map((f, i) => (
-          <div key={i} className="grid grid-cols-[1fr_auto_auto] gap-4 items-center rounded-xl bg-gray-950/40 p-2">
+          <div key={i} className="grid grid-cols-[1fr_auto_auto] gap-4 items-center rounded-lg bg-[#0b1d32] p-2">
             <span>{f.player}</span>
             <span className="text-right text-gray-300">{f.score}</span>
             <span className="text-right text-gray-400">{f.over}</span>
@@ -313,18 +311,18 @@ export function FallOfWickets({ fallOfWickets = [] }) {
 export function PartnershipsTable({ partnerships = [] }) {
   if (!partnerships.length) {
     return (
-      <div className="rounded-2xl border border-gray-800/50 bg-white/5 p-4 text-sm text-gray-400">
+      <div className="rounded-xl border border-[#29415b] bg-[#142b45] p-4 text-sm text-gray-300">
         No partnerships recorded yet.
       </div>
     );
   }
 
   return (
-    <div className="rounded-2xl border border-gray-800/50 bg-white/5 p-4 overflow-x-auto">
+    <div className="max-w-full overflow-x-auto overscroll-x-contain rounded-xl border border-[#29415b] bg-[#142b45] p-4" tabIndex={0} aria-label="Scrollable partnership statistics">
       <div className="text-[10px] uppercase tracking-[0.3em] text-gray-400 font-black mb-3">Partnerships</div>
       <table className="w-full text-sm">
         <thead>
-          <tr className="border-b border-gray-800 text-gray-400 text-xs uppercase">
+          <tr className="border-b border-[#29415b] text-gray-300 text-xs uppercase">
             <th className="text-left py-2 px-3 font-semibold">Partnership</th>
             <th className="py-2 px-3 text-center font-semibold">Runs</th>
             <th className="py-2 px-3 text-center font-semibold">Balls</th>
@@ -332,7 +330,7 @@ export function PartnershipsTable({ partnerships = [] }) {
         </thead>
         <tbody>
           {partnerships.map((p, i) => (
-            <tr key={i} className="border-b border-gray-800/50">
+            <tr key={i} className="border-b border-[#29415b]/70">
               <td className="py-2.5 px-3 text-gray-200">{p.players?.join(" & ") || "N/A"}</td>
               <td className="py-2.5 px-3 text-center text-white font-semibold">{p.runs}</td>
               <td className="py-2.5 px-3 text-center text-gray-400">{p.balls}</td>

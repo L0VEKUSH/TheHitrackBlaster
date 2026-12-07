@@ -8,7 +8,9 @@ import Spinner from "../../components/common/Spinner";
 import AutocompleteInput from "../../components/common/AutocompleteInput";
 import { BattingTable, BowlingTable } from "../../components/match/ScoreBoard";
 import { getActiveInnings } from "../../utils/matchSelectors";
+import { isBatterUnavailableInRoster, isInactiveRetiredHurt } from "../../utils/battingStatus";
 import {
+  buildScorePayload,
   getWicketTypesForExtra,
   isNonDeliveryWicketType,
 } from "../../utils/scoringRules";
@@ -554,7 +556,7 @@ export default function AdminLiveScoring() {
 
     await runMatchMutation(
       "SCORE_BALL",
-      (metadata) => matchAPI.updateScore(id, {
+      (metadata) => matchAPI.updateScore(id, buildScorePayload({
         inningsNum, runs, isWicket: wkt, extraType: type,
         batterName, batterId: playerIdOf(striker),
         nonStrikerName: nonStriker?.name || "",
@@ -565,8 +567,8 @@ export default function AdminLiveScoring() {
         wicketType: resolvedWicketType || null,
         fielderName: resolvedFielderName || null,
         fielderId: resolvedFielderId,
-        ...metadata,
-      }),
+        metadata,
+      })),
       {
         failureMessage: "❌ Failed",
         onSuccess: (data) => {
@@ -693,10 +695,12 @@ export default function AdminLiveScoring() {
       return flash(`Select the ${type === "bat" ? "batsman" : "bowler"} from the suggestions to confirm their identity.`);
     }
     const existingBatter = (inn.batsmen || []).find((batter) => sameParticipant(batter, player));
-    if (type === "bat" && existingBatter) {
+    if (type === "bat" && existingBatter && !isInactiveRetiredHurt(existingBatter)) {
       return flash(existingBatter.isOut
         ? "⚠️ A dismissed batter cannot return."
-        : "⚠️ That batter is already active.");
+        : existingBatter.isActive
+          ? "⚠️ That batter is already active."
+          : "⚠️ That batter cannot return to the innings.");
     }
     if (type === "bwl" && (inn.batsmen || []).some((batter) => sameParticipant(batter, player))) {
       return flash("⚠️ A batting-team player cannot be selected as bowler.");
@@ -755,12 +759,23 @@ export default function AdminLiveScoring() {
 
   const handleResolvePoll = async (pollId, optionId) => {
     try {
-      await pollAPI.resolve(pollId, optionId);
+      const response = await pollAPI.resolve(pollId, optionId);
+      if (response.status === 202 || response.data?.rewardCompletion?.status === "pending") {
+        flash(response.data?.message || "Poll result is saved; reward completion is pending. Retry the same option to resume safely.");
+        if (response.data?.rewardCompletion?.reason === "legacy-reward-status-unknown") {
+          setShowResolveModal(null);
+        }
+        void pollRefreshRef.current?.();
+        return;
+      }
+      if (response.data?.success !== true || response.data?.rewardCompletion?.status !== "completed") {
+        throw new Error(response.data?.message || "The poll reward completion was not confirmed");
+      }
       flash("✅ Poll resolved & points awarded!");
       setShowResolveModal(null);
       void pollRefreshRef.current?.();
     } catch (err) {
-      flash(err.response?.data?.message || "❌ Failed to resolve poll");
+      flash(err.response?.data?.message || err.message || "❌ Failed to resolve poll");
     }
   };
 
@@ -1488,8 +1503,11 @@ export default function AdminLiveScoring() {
             
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 max-h-[400px] overflow-y-auto pr-4 custom-scrollbar">
               {(showRoster === 'bat' ? currentBattingRoster : currentBowlingRoster).map(p => {
-                const isSelected = (showRoster === 'bat' ? inn?.batsmen : inn?.bowlers)
-                  ?.some((participant) => sameParticipant(participant, p));
+                const existingParticipant = (showRoster === 'bat' ? inn?.batsmen : inn?.bowlers)
+                  ?.find((participant) => sameParticipant(participant, p));
+                const isSelected = showRoster === 'bat'
+                  ? isBatterUnavailableInRoster(existingParticipant)
+                  : Boolean(existingParticipant);
                 return (
                   <button key={p._id || p.name} disabled={saving || isSelected} onClick={() => addFromRoster(p, showRoster)}
                     className={`p-4 rounded-2xl flex flex-col items-center gap-3 transition-all group ${

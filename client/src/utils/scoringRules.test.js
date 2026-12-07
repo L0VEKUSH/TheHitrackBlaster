@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  buildScorePayload,
   getWicketTypesForExtra,
   isNonDeliveryWicketType,
 } from "./scoringRules.js";
@@ -49,4 +50,60 @@ test("a pending free hit offers no wicket action alongside a delivery extra", ()
       [],
     );
   }
+});
+
+test("non-delivery dismissals omit bowlerName and bowlerId from the score payload", () => {
+  for (const wicketType of ["retiredHurt", "retiredOut", "timedOut"]) {
+    const payload = buildScorePayload({
+      inningsNum: 1,
+      runs: 0,
+      isWicket: true,
+      wicketType,
+      batterName: "Alpha Player 1",
+      batterId: "bat-1",
+      nonStrikerName: "Alpha Player 2",
+      nonStrikerId: "bat-2",
+      bowlerName: "Beta Player 1",
+      bowlerId: "bowl-1",
+      outPlayerName: "Alpha Player 1",
+      outPlayerId: "bat-1",
+      metadata: { actionId: "act-12345678", expectedVersion: 4 },
+    });
+
+    assert.equal(Object.hasOwn(payload, "bowlerName"), false);
+    assert.equal(Object.hasOwn(payload, "bowlerId"), false);
+    assert.equal(payload.wicketType, wicketType);
+    assert.equal(payload.outPlayerId, "bat-1");
+  }
+});
+
+test("ordinary deliveries and bowler-attributed dismissals preserve bowlerName and bowlerId", () => {
+  const delivery = buildScorePayload({
+    inningsNum: 1,
+    runs: 6,
+    isWicket: false,
+    batterName: "Alpha Player 1",
+    batterId: "bat-1",
+    bowlerName: "Beta Player 1",
+    bowlerId: "bowl-1",
+  });
+  assert.equal(delivery.bowlerName, "Beta Player 1");
+  assert.equal(delivery.bowlerId, "bowl-1");
+  assert.equal(delivery.runs, 6);
+
+  const bowled = buildScorePayload({
+    inningsNum: 1,
+    runs: 0,
+    isWicket: true,
+    wicketType: "bowled",
+    batterName: "Alpha Player 1",
+    batterId: "bat-1",
+    bowlerName: "Beta Player 1",
+    bowlerId: "bowl-1",
+    outPlayerName: "Alpha Player 1",
+    outPlayerId: "bat-1",
+  });
+  assert.equal(bowled.bowlerName, "Beta Player 1");
+  assert.equal(bowled.bowlerId, "bowl-1");
+  assert.equal(bowled.wicketType, "bowled");
 });

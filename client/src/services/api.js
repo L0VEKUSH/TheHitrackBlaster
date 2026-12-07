@@ -74,6 +74,7 @@ export const matchAPI = {
   getAll:        (params, config = {}) => api.get("/matches", { ...config, params }),
   getLive:       ()             => api.get("/matches/live/all"),
   getById:       (id, config)   => api.get(`/matches/${id}`, config),
+  getOperationStatus: (operationId) => api.get(`/matches/operations/${encodeURIComponent(operationId)}`),
   create:        (data)         => api.post("/matches", data),
   update:        (id, data)     => api.put(`/matches/${id}`, data),
   updatePlayingXI: (id, data)   => api.put(`/matches/${id}/playing-xi`, data),
@@ -166,5 +167,4 @@ export const authAPI = {
   updateMe:   (data) => api.put("/auth/me", data),
   adminLogin: (data) => api.post("/auth/admin/login", data),
   adminSetup: (data) => api.post("/auth/admin/setup", data),
-  unlockAboutMe: (data) => api.post("/auth/unlock-secret", data),
 };

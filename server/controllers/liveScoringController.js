@@ -14,6 +14,7 @@ const {
   COMMENTARY,
   ScoringError,
   activeBatters,
+  canResumeRetiredHurt,
   canonicalizeBallEvent,
   cleanName,
   clone,
@@ -40,6 +41,23 @@ const {
 const MAX_EVENTS_PER_INNINGS = 2000;
 const MAX_PROCESSED_ACTIONS = 5000;
 const ACTION_ID_PATTERN = /^[A-Za-z0-9._:-]{8,128}$/;
+
+const cloneResultDataValue = (value) => {
+  if (value == null || typeof value !== "object") return value;
+  if (value instanceof Date) return new Date(value.getTime());
+  if (value instanceof mongoose.Types.ObjectId ||
+      (value._bsontype === "ObjectId" && typeof value.toHexString === "function")) {
+    return new mongoose.Types.ObjectId(value.toHexString());
+  }
+  if (Buffer.isBuffer(value)) return Buffer.from(value);
+  if (Array.isArray(value)) return value.map(cloneResultDataValue);
+
+  const cloned = Object.create(Object.getPrototypeOf(value) === null ? null : Object.prototype);
+  for (const [key, nestedValue] of Object.entries(value)) {
+    cloned[key] = cloneResultDataValue(nestedValue);
+  }
+  return cloned;
+};
 
 let io;
 exports.setSocket = (socketServer) => { io = socketServer; };
@@ -364,9 +382,36 @@ const synchronizeSuperOver = (match) => {
   if (second && second.isDone) {
     match.status = "completed";
     match.phase = "finished";
-    if (second.runs >= first.runs + 1) match.result = `${second.battingTeam} won the Super Over`;
-    else if (first.runs > second.runs) match.result = `${first.battingTeam} won the Super Over`;
-    else match.result = "Super Over tied";
+    let winner = null;
+    if (second.runs >= first.runs + 1) {
+      winner = second.battingTeam;
+      match.result = `${second.battingTeam} won the Super Over`;
+    } else if (first.runs > second.runs) {
+      winner = first.battingTeam;
+      match.result = `${first.battingTeam} won the Super Over`;
+    } else {
+      match.result = "Super Over tied";
+    }
+
+    const previousResult = match.resultData && typeof match.resultData === "object"
+      ? cloneResultDataValue(match.resultData)
+      : null;
+    const previousMethod = String(previousResult?.method || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    const previousSuperOverResult = previousMethod === "superover" ? previousResult : null;
+    const regulationResultData = previousSuperOverResult
+      ? previousSuperOverResult.regulationResultData
+      : previousResult;
+    match.resultData = {
+      type: winner ? "win" : "tie",
+      winnerTeamId: null,
+      winnerTeamNameSnapshot: winner,
+      marginType: winner ? "super-over" : null,
+      marginValue: 0,
+      method: "super-over",
+      decidedAt: previousSuperOverResult?.decidedAt || new Date(),
+      ...(regulationResultData ? { regulationResultData } : {}),
+    };
+    match.markModified("resultData");
   } else {
     match.status = "live";
     match.phase = first.isDone
@@ -504,9 +549,23 @@ const scheduleDerivedRebuilds = (match, { refreshAggregates = false } = {}) => {
     }
     try {
       const { rebuildAllPlayerStats } = require("./playerController");
-      await rebuildAllPlayerStats();
+      const rebuilt = await rebuildAllPlayerStats();
+      if (rebuilt !== true) {
+        console.error("Post-score player-statistics rebuild returned failure");
+      }
     } catch (error) {
       console.error("Post-score player-statistics rebuild failed:", error.message);
+    }
+    if (tournamentId) {
+      try {
+        const legacy = require("./matchController");
+        const result = await legacy.rebuildPlayerLeaderboards(tournamentId);
+        if (result?.publication?.status !== "published") {
+          console.error("Post-score tournament leaderboard projection was not published");
+        }
+      } catch (error) {
+        console.error("Post-score tournament leaderboard rebuild failed");
+      }
     }
   });
 };
@@ -746,8 +805,18 @@ exports.addBatsman = asyncHandler(async (req, res) => {
   if (current.bowlers.some((bowler) => sameParticipant(bowler, participant))) {
     throw new ScoringError("A selected bowler cannot bat for the opposing side", 422, "INVALID_BATTER_TEAM");
   }
-  if (current.batsmen.some((batter) => sameParticipant(batter, participant) && batter.isOut)) {
+  const existingBatter = current.batsmen.find((batter) => sameParticipant(batter, participant));
+  if (existingBatter?.isOut) {
     throw new ScoringError("A dismissed batter cannot return", 422, "BATTER_ALREADY_DISMISSED");
+  }
+  if (existingBatter && !existingBatter.isActive &&
+      String(existingBatter.dismissal || "").trim().toLowerCase() === "retired hurt" &&
+      !canResumeRetiredHurt(raw.events, existingBatter)) {
+    throw new ScoringError(
+      "A batter who retired hurt may return only after a wicket falls or another batter retires",
+      422,
+      "RETIRED_HURT_RETURN_NOT_ELIGIBLE",
+    );
   }
   if (activeBatters(current).some((batter) => sameParticipant(batter, participant))) {
     return respondWithMatch(res, match, { idempotent: true });
@@ -767,7 +836,7 @@ exports.addBatsman = asyncHandler(async (req, res) => {
   });
   appendEvent(match, key, event);
   synchronizeMatch(match);
-  refreshCompletionStatistics(match);
+  refreshLiveStatistics(match);
   const saved = await saveMutation(match, context);
   if (!saved.duplicate) emitMatch(saved.match);
   respondWithMatch(res, saved.match, { duplicate: saved.duplicate });
@@ -957,7 +1026,7 @@ exports.declareInnings = asyncHandler(async (req, res) => {
   appendEvent(match, key, event);
   synchronizeMatch(match);
   const refreshAggregates = match.status === "completed";
-  refreshCompletionStatistics(match);
+  refreshLiveStatistics(match);
   const saved = await saveMutation(match, context);
   if (!saved.duplicate) {
     emitMatch(saved.match);
@@ -992,7 +1061,7 @@ exports.setMatchStatus = asyncHandler(async (req, res) => {
       throw new ScoringError("The current innings must be completed before ending the match", 422, "MATCH_NOT_FINISHED");
     }
   }
-  refreshCompletionStatistics(match);
+  refreshLiveStatistics(match);
   const saved = await saveMutation(match, context);
   if (!saved.duplicate) {
     emitMatch(saved.match);

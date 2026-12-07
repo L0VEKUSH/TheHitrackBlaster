@@ -2,6 +2,7 @@
 const { News } = require("../models/other");
 const mongoose = require("mongoose");
 const { escapeRegExp, pagination, pick, validationStatus } = require("../utils/input");
+const { sendInternalError } = require("../utils/controllerError");
 
 const WRITABLE_FIELDS = [
   "title", "slug", "content", "summary", "image", "category", "tags",
@@ -24,7 +25,7 @@ exports.getNews = async (req, res) => {
       .select("-content")
       .lean();
     res.json({ success: true, total, news });
-  } catch (err) { res.status(500).json({ success: false, message: err.message }); }
+  } catch (err) { sendInternalError(res, "Load news", err); }
 };
 
 exports.getNewsItem = async (req, res) => {
@@ -39,7 +40,7 @@ exports.getNewsItem = async (req, res) => {
     ).lean();
     if (!news) return res.status(404).json({ success: false, message: "Not found" });
     res.json({ success: true, news });
-  } catch (err) { res.status(500).json({ success: false, message: err.message }); }
+  } catch (err) { sendInternalError(res, "Load news article", err); }
 };
 
 exports.createNews = async (req, res) => {
@@ -76,5 +77,5 @@ exports.deleteNews = async (req, res) => {
     const news = await News.findByIdAndDelete(req.params.id);
     if (!news) return res.status(404).json({ success: false, message: "Not found" });
     res.json({ success: true, message: "Deleted" });
-  } catch (err) { res.status(500).json({ success: false, message: err.message }); }
+  } catch (err) { sendInternalError(res, "Delete news article", err); }
 };

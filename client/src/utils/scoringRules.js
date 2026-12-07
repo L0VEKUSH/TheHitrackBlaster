@@ -41,3 +41,43 @@ export const getWicketTypesForExtra = (extraType, { freeHitPending = false } = {
   if (extraType) return [];
   return wicketTypes.filter(isNonDeliveryWicketType);
 };
+
+export const buildScorePayload = ({
+  inningsNum,
+  runs,
+  isWicket = false,
+  extraType = "",
+  batterName = "",
+  batterId = "",
+  nonStrikerName = "",
+  nonStrikerId = "",
+  bowlerName = "",
+  bowlerId = "",
+  outPlayerName = "",
+  outPlayerId = "",
+  commentary = "",
+  wicketType = null,
+  fielderName = null,
+  fielderId = "",
+  metadata = {},
+}) => {
+  const isNonDeliveryWicket = Boolean(isWicket && isNonDeliveryWicketType(wicketType));
+  return {
+    inningsNum,
+    runs,
+    isWicket,
+    extraType,
+    batterName,
+    batterId,
+    nonStrikerName,
+    nonStrikerId,
+    ...(isNonDeliveryWicket ? {} : { bowlerName, bowlerId }),
+    outPlayerName,
+    outPlayerId,
+    commentary,
+    wicketType,
+    fielderName,
+    fielderId,
+    ...metadata,
+  };
+};

@@ -8,10 +8,12 @@ const {
 const liveScoring = require("../controllers/liveScoringController");
 const { protectAdmin } = require("../middleware/auth");
 const { preventConcurrentUpdates } = require("../middleware/validation");
+const { getMatchOperation } = require("../controllers/matchOperationController");
 
 // Public
 r.get("/",                          getMatches);
 r.get("/live/all",                  getLiveMatches);
+r.get("/operations/:operationId",   protectAdmin, getMatchOperation);
 r.get("/:id",                       getMatch);
 r.get("/:id/ai-predictions",        require("../controllers/matchController").getMatchPredictions);
 

@@ -64,7 +64,9 @@ const userSchema = new mongoose.Schema({
   avatar: { type: String, default: "" },
   favoriteTeam: { type: String, default: "" },
   isActive: { type: Boolean, default: true },
-  pollPoints: { type: Number, default: 0 }
+  pollPoints: { type: Number, default: 0 },
+  // Kept for the lifetime of each poll so a retry cannot increment pollPoints twice.
+  pollRewardIds: { type: [mongoose.Schema.Types.ObjectId], ref: "Poll", default: [], select: false }
 }, { timestamps: true });
 
 userSchema.pre("save", async function (next) {
@@ -98,6 +100,30 @@ adminSchema.methods.matchPassword = function (plain) {
 const Admin = mongoose.model("Admin", adminSchema);
 
 /* ── Tournament ─────────────────────────────── */
+const tournamentAssignmentClaimSchema = new mongoose.Schema({
+  operationId: { type: String, required: true },
+  operationType: { type: String, enum: ["create", "reassign", "detach"], required: true },
+  matchId: { type: mongoose.Schema.Types.ObjectId, ref: "Match", default: null },
+  sourceTournamentId: { type: mongoose.Schema.Types.ObjectId, ref: "Tournament", default: null },
+  destinationTournamentId: { type: mongoose.Schema.Types.ObjectId, ref: "Tournament", default: null },
+  acquiredAt: { type: Date, required: true },
+  ownerInstanceId: { type: String, required: true },
+  ownerProcessId: { type: Number, required: true },
+  state: {
+    type: String,
+    enum: ["acquired", "match-write-confirmed", "write-failed", "write-outcome-unknown", "release-pending"],
+    required: true,
+  },
+}, { _id: false, versionKey: false });
+
+const tournamentAssignmentLifecycleSchema = new mongoose.Schema({
+  status: { type: String, enum: ["deleting"], required: true },
+  operationId: { type: String, required: true },
+  acquiredAt: { type: Date, required: true },
+  ownerInstanceId: { type: String, required: true },
+  ownerProcessId: { type: Number, required: true },
+}, { _id: false, versionKey: false });
+
 const tournamentSchema = new mongoose.Schema({
   name: { type: String, required: true },
   shortName: { type: String, default: "" },
@@ -112,7 +138,7 @@ const tournamentSchema = new mongoose.Schema({
     // Example: {
     //   innings: { overs: 20, maxWickets: 10 },
     //   bowling: { maxOversPerBowler: null, allowConsecutiveOvers: false },
-    //   points: { win: 2, tie: 1, noResult: 1, loss: 0 },
+    //   points: { win: 2, tie: 1, noResult: 0, loss: 0 },
     //   superOver: { enabled: true, repeatIfTied: true, maxWickets: 2, overs: 1 },
     //   freeHit: { enabled: true },
     //   powerplay: { enabled: false }
@@ -123,6 +149,11 @@ const tournamentSchema = new mongoose.Schema({
   host: { type: String, default: "" },
   teams: [String],
   matches: [{ type: mongoose.Schema.Types.ObjectId, ref: "Match" }],
+  ambiguousLegacyMatchIds: [{ type: mongoose.Schema.Types.ObjectId, ref: "Match" }],
+  // Legacy count is retained read-only so new code blocks on old claims during rollout.
+  activeMatchAssignmentClaims: { type: Number, min: 0, select: false },
+  assignmentClaims: { type: [tournamentAssignmentClaimSchema], default: [], select: false },
+  assignmentLifecycle: { type: tournamentAssignmentLifecycleSchema, default: undefined, select: false },
   isActive: { type: Boolean, default: true },
   isFeatured: { type: Boolean, default: false },
   pointsTable: [{
@@ -136,7 +167,9 @@ const tournamentSchema = new mongoose.Schema({
     nrr: { type: String, default: "0.000" }
   }]
   ,
-  playerLeaderboards: { type: mongoose.Schema.Types.Mixed, default: {} }
+  playerLeaderboards: { type: mongoose.Schema.Types.Mixed, default: {} },
+  playerLeaderboardRevision: { type: Number, default: 0, select: false },
+  playerLeaderboardSourceHash: { type: String, default: "", select: false }
 }, { timestamps: true });
 
 const Tournament = mongoose.model("Tournament", tournamentSchema);

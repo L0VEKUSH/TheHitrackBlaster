@@ -10,6 +10,7 @@ const {
   END_INNINGS,
   ScoringError,
   activeBatters,
+  canResumeRetiredHurt,
   canonicalizeBallEvent,
   clone,
   createControlEvent,
@@ -439,7 +440,7 @@ describe("scoringEngine: extras", () => {
     assert.equal(state.runs, 1);
     assert.equal(state.balls, 0);
     assert.equal(state.extrasBreakdown.noBalls, 1);
-    assert.equal(batter(state, "Alice").balls, 0);
+    assert.equal(batter(state, "Alice").balls, 1);
     assert.equal(bowler(state, "Blake").balls, 0);
     assert.equal(bowler(state, "Blake").runs, 1);
     assert.equal(bowler(state, "Blake").noBalls, 1);
@@ -456,10 +457,23 @@ describe("scoringEngine: extras", () => {
     assert.equal(state.extras, 1);
     assert.equal(state.extrasBreakdown.noBalls, 1);
     assert.equal(batter(state, "Alice").runs, 4);
-    assert.equal(batter(state, "Alice").balls, 0);
+    assert.equal(batter(state, "Alice").balls, 1);
     assert.equal(batter(state, "Alice").fours, 1);
     assert.equal(bowler(state, "Blake").runs, 5);
     assert.equal(bowler(state, "Blake").noBalls, 1);
+  });
+
+  test("a boundary from a no-ball counts as one batter ball faced, not a legal ball", () => {
+    const innings = new InningsHarness();
+    innings.ball({ batsmanRuns: 6, extraType: "noBall", extraRuns: 1 });
+    const state = innings.state();
+
+    assert.equal(state.runs, 7);
+    assert.equal(state.balls, 0);
+    assert.equal(batter(state, "Alice").runs, 6);
+    assert.equal(batter(state, "Alice").balls, 1);
+    assert.equal(batter(state, "Alice").sixes, 1);
+    assert.equal(bowler(state, "Blake").balls, 0);
   });
 
   test("no-ball byes charge only the automatic no-ball to the bowler", () => {
@@ -475,8 +489,63 @@ describe("scoringEngine: extras", () => {
     assert.equal(state.runs, 3);
     assert.equal(state.extrasBreakdown.noBalls, 1);
     assert.equal(state.extrasBreakdown.byes, 2);
+    assert.equal(batter(state, "Alice").balls, 1);
     assert.equal(bowler(state, "Blake").runs, 1);
     assert.equal(bowler(state, "Blake").noBalls, 1);
+  });
+
+  test("no-ball leg-byes count as a batter ball faced without becoming a legal delivery", () => {
+    const innings = new InningsHarness();
+    innings.ball({
+      extraType: "noBall",
+      extraRuns: 2,
+      secondaryExtraType: "legBye",
+      completedRuns: 1,
+    });
+    const state = innings.state();
+
+    assert.equal(state.runs, 2);
+    assert.equal(state.balls, 0);
+    assert.equal(state.extrasBreakdown.noBalls, 1);
+    assert.equal(state.extrasBreakdown.legByes, 1);
+    assert.equal(batter(state, "Alice").balls, 1);
+    assert.equal(strikerName(state), "Beth");
+  });
+
+  test("run out on a no-ball counts a ball faced but not a legal delivery", () => {
+    const innings = new InningsHarness();
+    innings.ball({
+      extraType: "noBall",
+      extraRuns: 1,
+      isWicket: true,
+      wicketType: "runOut",
+      outPlayerName: "Alice",
+      fielderName: "Casey",
+    });
+    const state = innings.state();
+
+    assert.equal(state.wickets, 1);
+    assert.equal(state.balls, 0);
+    assert.equal(batter(state, "Alice").balls, 1);
+    assert.equal(batter(state, "Alice").isOut, true);
+    assert.equal(bowler(state, "Blake").balls, 0);
+  });
+
+  test("a no-ball at the over boundary is faced but does not delay the sixth legal ball", () => {
+    const innings = new InningsHarness();
+    for (let ball = 0; ball < 5; ball += 1) innings.ball();
+    innings.ball({ extraType: "noBall", extraRuns: 1 });
+    let state = innings.state();
+
+    assert.equal(state.balls, 5);
+    assert.equal(batter(state, "Alice").balls, 6);
+    assert.equal(bowler(state, "Blake").balls, 5);
+
+    innings.ball();
+    state = innings.state();
+    assert.equal(state.balls, 6);
+    assert.equal(batter(state, "Alice").balls, 7);
+    assert.equal(bowler(state, "Blake").balls, 6);
   });
 
   test("byes count as legal deliveries but are not charged to batter or bowler", () => {
@@ -645,6 +714,170 @@ describe("scoringEngine: wicket handling", () => {
     assert.equal(batter(state, "Alice").isOut, false);
     assert.equal(batter(state, "Alice").isActive, false);
     assert.equal(bowler(state, "Blake").wickets, 0);
+    assert.equal(state.fallOfWickets.length, 0);
+  });
+
+  for (const retiredBatter of ["Alice", "Beth"]) {
+    test(`retired hurt preserves ${retiredBatter}'s score and does not add a ball, run, wicket, or fall of wicket`, () => {
+      const innings = new InningsHarness();
+      innings.ball({ batsmanRuns: 1 });
+      innings.ball({ batsmanRuns: 2 });
+      const before = innings.state();
+      const beforeBatter = plain(batter(before, retiredBatter));
+      const beforeBowler = plain(bowler(before, "Blake"));
+      const beforePartnershipRuns = before.partnerships.at(-1).runs;
+
+      innings.ball({
+        isWicket: true,
+        wicketType: "retiredHurt",
+        outPlayerName: retiredBatter,
+        bowlerName: "",
+      });
+      const state = innings.state();
+      const retired = batter(state, retiredBatter);
+
+      assert.equal(state.runs, before.runs);
+      assert.equal(state.balls, before.balls);
+      assert.equal(state.wickets, before.wickets);
+      assert.deepEqual(state.fallOfWickets, before.fallOfWickets);
+      assert.deepEqual(plain(retired), {
+        ...beforeBatter,
+        isActive: false,
+        isOut: false,
+        dismissal: "retired hurt",
+        isStriker: false,
+      });
+      assert.equal(bowler(state, "Blake").runs, beforeBowler.runs);
+      assert.equal(bowler(state, "Blake").balls, beforeBowler.balls);
+      assert.equal(bowler(state, "Blake").wickets, beforeBowler.wickets);
+      assert.equal(state.partnerships.at(-1).isClosed, true);
+      assert.equal(beforePartnershipRuns, 3);
+      assert.equal(state.commentary[0].isWicket, false);
+
+      const reconstructed = rebuildInnings({
+        battingTeam: "Team A",
+        bowlingTeam: "Team B",
+        events: innings.events,
+      });
+      const serialized = serializeMatch({
+        teamA: "Team A",
+        teamB: "Team B",
+        status: "live",
+        currentInnings: 1,
+        innings1: { ...state, events: innings.events },
+      });
+      for (const view of [reconstructed, serialized.innings1]) {
+        const restored = view.batsmen.find((item) => item.name === retiredBatter);
+        assert.equal(restored.isActive, false);
+        assert.equal(restored.isOut, false);
+        assert.equal(restored.dismissal, "retired hurt");
+        assert.equal(restored.runs, beforeBatter.runs);
+        assert.equal(restored.balls, beforeBatter.balls);
+      }
+    });
+  }
+
+  test("retired-hurt return waits for another batter's wicket or retirement and preserves batter statistics", () => {
+    const innings = new InningsHarness();
+    innings.ball({ batsmanRuns: 1 });
+    const retirement = innings.ball({
+      isWicket: true,
+      wicketType: "retiredHurt",
+      outPlayerName: "Alice",
+      bowlerName: "",
+    });
+    const retiredState = plain(innings.state());
+    assert.equal(canResumeRetiredHurt(innings.events, batter(innings.state(), "Alice")), false);
+
+    innings.addBatter("Chloe", false);
+    assert.equal(canResumeRetiredHurt(innings.events, batter(innings.state(), "Alice")), false);
+    innings.ball({
+      isWicket: true,
+      wicketType: "retiredHurt",
+      outPlayerName: "Beth",
+      bowlerName: "",
+    });
+
+    assert.equal(canResumeRetiredHurt(innings.events, batter(innings.state(), "Alice")), true);
+    const aliceBeforeReturn = plain(batter(innings.state(), "Alice"));
+    const returnEvent = innings.addBatter("Alice", true);
+    const resumed = innings.state();
+    assert.equal(batter(resumed, "Alice").isActive, true);
+    assert.equal(batter(resumed, "Alice").isOut, false);
+    assert.equal(batter(resumed, "Alice").dismissal, "");
+    assert.equal(batter(resumed, "Alice").runs, aliceBeforeReturn.runs);
+    assert.equal(batter(resumed, "Alice").balls, aliceBeforeReturn.balls);
+    assert.equal(resumed.wickets, 0);
+    assert.equal(resumed.fallOfWickets.length, 0);
+
+    const undone = innings.undo();
+    assert.deepEqual(undone, returnEvent);
+    assert.equal(innings.state().batsmen.find((item) => item.name === "Alice").isActive, false);
+    innings.events.push(undone);
+    assert.deepEqual(plain(innings.state()), plain(resumed));
+
+    // Replaying the retirement itself also restores its exact previous state.
+    const replay = new InningsHarness();
+    replay.ball({ batsmanRuns: 1 });
+    const beforeRetirement = plain(replay.state());
+    replay.events.push(retirement);
+    assert.deepEqual(plain(replay.state()), retiredState);
+    const removedRetirement = replay.undo();
+    assert.deepEqual(plain(replay.state()), beforeRetirement);
+    replay.events.push(removedRetirement);
+    assert.deepEqual(plain(replay.state()), retiredState);
+  });
+
+  test("a wicket fall also makes a retired-hurt batter eligible to return", () => {
+    const innings = new InningsHarness();
+    innings.ball({ isWicket: true, wicketType: "retiredHurt", outPlayerName: "Alice", bowlerName: "" });
+    innings.addBatter("Chloe", false);
+    innings.ball({ isWicket: true, wicketType: "bowled", outPlayerName: "Beth" });
+
+    assert.equal(canResumeRetiredHurt(innings.events, batter(innings.state(), "Alice")), true);
+  });
+
+  test("the return opportunity closes when another batter fills the vacancy", () => {
+    const innings = new InningsHarness();
+    innings.ball({ isWicket: true, wicketType: "retiredHurt", outPlayerName: "Alice", bowlerName: "" });
+    innings.addBatter("Chloe", false);
+    innings.ball({ isWicket: true, wicketType: "retiredHurt", outPlayerName: "Beth", bowlerName: "" });
+    const alice = batter(innings.state(), "Alice");
+
+    assert.equal(canResumeRetiredHurt(innings.events, alice), true);
+    innings.addBatter("Diana", true);
+    assert.equal(canResumeRetiredHurt(innings.events, alice), false);
+  });
+
+  test("a retired-hurt batter who skips one return window becomes eligible again on a subsequent wicket", () => {
+    const innings = new InningsHarness();
+    innings.ball({ isWicket: true, wicketType: "retiredHurt", outPlayerName: "Alice", bowlerName: "" });
+    innings.addBatter("Chloe", false);
+    innings.ball({ isWicket: true, wicketType: "bowled", outPlayerName: "Beth" });
+    const alice = batter(innings.state(), "Alice");
+
+    assert.equal(canResumeRetiredHurt(innings.events, alice), true);
+    innings.addBatter("Diana", true);
+    assert.equal(canResumeRetiredHurt(innings.events, alice), false);
+
+    innings.ball({ isWicket: true, wicketType: "caught", outPlayerName: "Chloe", fielderName: "Fielder" });
+    assert.equal(canResumeRetiredHurt(innings.events, alice), true);
+  });
+
+  test("an innings can be declared with a batter still retired hurt without converting it to a wicket", () => {
+    const innings = new InningsHarness();
+    innings.ball({ batsmanRuns: 4 });
+    innings.ball({ isWicket: true, wicketType: "retiredHurt", outPlayerName: "Alice", bowlerName: "" });
+    innings.end("declared");
+    const state = innings.state();
+
+    assert.equal(state.isDone, true);
+    assert.equal(state.runs, 4);
+    assert.equal(state.wickets, 0);
+    assert.equal(batter(state, "Alice").runs, 4);
+    assert.equal(batter(state, "Alice").isOut, false);
+    assert.equal(batter(state, "Alice").isActive, false);
+    assert.equal(batter(state, "Alice").dismissal, "retired hurt");
     assert.equal(state.fallOfWickets.length, 0);
   });
 
@@ -896,10 +1129,10 @@ describe("scoringEngine: player statistics, partnerships, and commentary", () =>
       other: 0,
     });
     assert.equal(alice.runs, 6);
-    assert.equal(alice.balls, 3);
+    assert.equal(alice.balls, 4);
     assert.equal(alice.fours, 1);
     assert.equal(alice.sixes, 0);
-    assert.equal(Number(((alice.runs / alice.balls) * 100).toFixed(2)), 200);
+    assert.equal(Number(((alice.runs / alice.balls) * 100).toFixed(2)), 150);
     assert.equal(blake.balls, 3);
     assert.equal(blake.runs, 7);
     assert.equal(blake.wickets, 1);
@@ -947,6 +1180,38 @@ describe("scoringEngine: player statistics, partnerships, and commentary", () =>
 });
 
 describe("scoringEngine: innings and match lifecycle", () => {
+  test("a completed match preserves a batter who finished the innings retired hurt as not out", () => {
+    const first = new InningsHarness({ battingTeam: "Team A", bowlingTeam: "Team B", inningsNumber: 1 });
+    first.ball({ batsmanRuns: 4 });
+    first.ball({
+      isWicket: true,
+      wicketType: "retiredHurt",
+      outPlayerName: "Alice",
+      bowlerName: "",
+    });
+    first.end("declared");
+    const second = new InningsHarness({ battingTeam: "Team B", bowlingTeam: "Team A", inningsNumber: 2 });
+    second.end("declared");
+    const match = {
+      teamA: "Team A",
+      teamB: "Team B",
+      innings1: first.project(),
+      innings2: second.project(),
+    };
+
+    deriveMatchState(match, { maxWickets: 10, maxBalls: 12 });
+
+    assert.equal(match.status, "completed");
+    assert.equal(match.result, "Team A won by 4 runs");
+    assert.equal(match.innings1.wickets, 0);
+    const retired = match.innings1.batsmen.find((item) => item.name === "Alice");
+    assert.equal(retired.runs, 4);
+    assert.equal(retired.isOut, false);
+    assert.equal(retired.isActive, false);
+    assert.equal(retired.dismissal, "retired hurt");
+    assert.equal(match.innings1.fallOfWickets.length, 0);
+  });
+
   test("an innings completes at the configured legal-ball limit", () => {
     const innings = new InningsHarness();
     for (let index = 0; index < 6; index += 1) innings.ball();
@@ -1124,12 +1389,14 @@ describe("scoringEngine: event-removal undo and replay", () => {
     let state = innings.state();
     assert.equal(state.runs, 8);
     assert.equal(state.balls, 0);
+    assert.equal(batter(state, "Alice").balls, 1);
 
     innings.undo();
     state = innings.state();
     assert.equal(state.runs, 3);
     assert.equal(state.extrasBreakdown.noBalls, 0);
     assert.equal(batter(state, "Alice").runs + batter(state, "Beth").runs, 0);
+    assert.equal(batter(state, "Alice").balls, 0);
 
     innings.undo();
     state = innings.state();

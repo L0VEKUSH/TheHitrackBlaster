@@ -1,0 +1,159 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { classifyMatchCreateResponse } from "./matchUpdateOutcome.js";
+import {
+  classifyMatchCreateOperationStatus,
+  clearPendingMatchCreate,
+  createSubmissionBlocked,
+  pendingMatchCreateStorageKey,
+  persistPendingMatchCreate,
+  readPendingMatchCreate,
+  reconcilePendingMatchCreate,
+} from "./matchCreateRecovery.js";
+
+const operationId = "11111111-1111-4111-8111-111111111111";
+const adminA = "64a100000000000000000001";
+const adminB = "64a100000000000000000002";
+const memoryStorage = () => {
+  const values = new Map();
+  return {
+    getItem(key) { return values.get(key) ?? null; },
+    setItem(key, value) { values.set(key, String(value)); },
+    removeItem(key) { values.delete(key); },
+    values,
+  };
+};
+
+test("create 202 classifier reads the server's top-level operation and Match IDs", () => {
+  const result = classifyMatchCreateResponse({
+    status: 202,
+    data: {
+      success: false,
+      operationId,
+      matchId: "0123456789abcdef01234567",
+      operation: { status: "uncertain", operationId, matchId: "0123456789abcdef01234567" },
+    },
+  });
+  assert.equal(result.kind, "uncertain");
+  assert.equal(result.operationId, operationId);
+  assert.equal(result.matchId, "0123456789abcdef01234567");
+  assert.equal(result.blockResubmission, true);
+});
+
+test("create 202 classifier still accepts the nested saved-Match response shape", () => {
+  const result = classifyMatchCreateResponse({
+    status: 202,
+    data: {
+      success: true,
+      operation: { status: "completed", operationId, matchId: "match-nested" },
+      match: { _id: "match-nested", tournament: "tournament-a" },
+      assignmentCoordination: { status: "release-pending" },
+    },
+  });
+  assert.equal(result.kind, "partial");
+  assert.equal(result.confirmedSaved, true);
+  assert.equal(result.operationId, operationId);
+  assert.equal(result.matchId, "match-nested");
+  assert.equal(result.blockResubmission, true);
+});
+
+test("pending create state restores after reload without storing form data or credentials", () => {
+  const storage = memoryStorage();
+  persistPendingMatchCreate({ operationId, matchId: "0123456789abcdef01234567" }, adminA, storage);
+  const restored = readPendingMatchCreate(adminA, storage);
+  assert.equal(restored.kind, "pending");
+  assert.equal(restored.operation.operationId, operationId);
+  assert.equal(restored.operation.matchId, "0123456789abcdef01234567");
+  const raw = storage.getItem(pendingMatchCreateStorageKey(adminA));
+  assert.doesNotMatch(raw, /teamA|password|token|credential/i);
+  assert.equal(createSubmissionBlocked(restored), true);
+});
+
+test("status reconciliation distinguishes terminal results from failures and not-found", async () => {
+  const pending = { operationId, matchId: "match-1" };
+  const completed = await reconcilePendingMatchCreate(pending, async () => ({
+    status: 200,
+    data: { operation: { operationId, matchId: "match-1", status: "completed", claimStatus: "released" } },
+  }));
+  assert.deepEqual(completed, {
+    kind: "terminal", status: "completed", operationId, matchId: "match-1", claimStatus: "released",
+  });
+  const claimsPending = classifyMatchCreateOperationStatus({
+    data: { operation: { operationId, matchId: "match-1", status: "completed", claimStatus: "release-pending" } },
+  });
+  assert.equal(claimsPending.kind, "unresolved");
+  assert.equal(claimsPending.status, "completed-coordination-pending");
+  const deleted = classifyMatchCreateOperationStatus({ data: { operation: { operationId, matchId: "match-1", status: "deleted", claimStatus: "released" } } });
+  assert.equal(deleted.kind, "terminal");
+  assert.equal(deleted.status, "deleted");
+  const deletedWithClaimsPending = classifyMatchCreateOperationStatus({
+    data: { operation: { operationId, matchId: "match-1", status: "deleted", claimStatus: "release-pending" } },
+  });
+  assert.equal(deletedWithClaimsPending.kind, "unresolved");
+  assert.equal(deletedWithClaimsPending.status, "deleted-coordination-pending");
+  const contradictoryTombstone = classifyMatchCreateOperationStatus({
+    status: 409,
+    data: { code: "MATCH_OPERATION_CONFLICT", operation: { operationId, matchId: "match-1", status: "deleted", claimStatus: "released" } },
+  });
+  assert.equal(contradictoryTombstone.kind, "unresolved");
+  assert.equal(contradictoryTombstone.status, "conflict");
+  const missing = await reconcilePendingMatchCreate(pending, async () => ({
+    status: 404,
+    data: { code: "MATCH_OPERATION_NOT_FOUND", operation: { operationId, status: "not-found" } },
+  }));
+  assert.equal(missing.kind, "unresolved");
+  assert.equal(missing.status, "not-found");
+  const failed = await reconcilePendingMatchCreate(pending, async () => { throw new Error("offline"); });
+  assert.equal(failed.kind, "unresolved");
+  assert.equal(failed.status, "unavailable");
+});
+
+test("pending state blocks a new operation and clears only after a confirmed terminal result", () => {
+  const storage = memoryStorage();
+  persistPendingMatchCreate({ operationId }, adminA, storage);
+  const restored = readPendingMatchCreate(adminA, storage);
+  assert.equal(createSubmissionBlocked(restored), true);
+  assert.equal(clearPendingMatchCreate(adminA, operationId, "pending", storage), false);
+  assert.equal(readPendingMatchCreate(adminA, storage).operation.operationId, operationId);
+  assert.equal(clearPendingMatchCreate(adminA, operationId, "completed", storage), true);
+  assert.equal(readPendingMatchCreate(adminA, storage).kind, "none");
+});
+
+test("malformed and old persisted state remain blocked for manual reconciliation", () => {
+  const storage = memoryStorage();
+  storage.setItem(pendingMatchCreateStorageKey(adminA), "not-json");
+  const malformed = readPendingMatchCreate(adminA, storage);
+  assert.equal(malformed.kind, "invalid");
+  assert.equal(createSubmissionBlocked(malformed), true);
+
+  persistPendingMatchCreate({ operationId, createdAt: "2020-01-01T00:00:00.000Z" }, adminA, storage);
+  const stale = readPendingMatchCreate(adminA, storage, Date.now());
+  assert.equal(stale.kind, "pending");
+  assert.equal(stale.stale, true);
+  assert.equal(createSubmissionBlocked(stale), true);
+});
+
+test("administrator recovery is isolated across logout and account changes in one browser", () => {
+  const storage = memoryStorage();
+  persistPendingMatchCreate({ operationId }, adminA, storage);
+
+  // Logout does not erase the first administrator's unresolved operation.
+  assert.equal(readPendingMatchCreate("", storage).kind, "unavailable");
+  assert.equal(readPendingMatchCreate(adminB, storage).kind, "none");
+  assert.equal(createSubmissionBlocked(readPendingMatchCreate(adminB, storage)), false);
+
+  // Logging back in as the original administrator restores and protects the same ID.
+  const returned = readPendingMatchCreate(adminA, storage);
+  assert.equal(returned.kind, "pending");
+  assert.equal(returned.operation.operationId, operationId);
+  assert.equal(createSubmissionBlocked(returned), true);
+});
+
+test("missing or malformed administrator identity fails closed without deleting pending state", () => {
+  const storage = memoryStorage();
+  persistPendingMatchCreate({ operationId }, adminA, storage);
+  assert.equal(readPendingMatchCreate(null, storage).kind, "unavailable");
+  assert.equal(readPendingMatchCreate("admin@example.com", storage).kind, "unavailable");
+  assert.throws(() => persistPendingMatchCreate({ operationId }, null, storage));
+  assert.equal(readPendingMatchCreate(adminA, storage).kind, "pending");
+});

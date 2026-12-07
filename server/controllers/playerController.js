@@ -2,6 +2,7 @@
 const Match = require("../models/Match");
 const Player = require("../models/Player");
 const { pagination, pick, validationStatus } = require("../utils/input");
+const { sendInternalError } = require("../utils/controllerError");
 
 const WRITABLE_PLAYER_FIELDS = [
   "name", "fullName", "team", "photo", "dateOfBirth", "role",
@@ -122,7 +123,7 @@ const getPlayersByNames = async (req, res) => {
     const players = await Player.find({ name: { $in: names } }).select("name photo team").lean();
     res.json({ success: true, players });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    sendInternalError(res, "Load players by name", err);
   }
 };
 
@@ -335,7 +336,7 @@ exports.getPlayers = async (req, res) => {
       .lean();
     res.json({ success: true, total, players });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    sendInternalError(res, "Load players", err);
   }
 };
 
@@ -500,7 +501,7 @@ exports.getPlayer = async (req, res) => {
 
     res.json({ success: true, player: { ...player, playerId, manOfMatch, battingByTournament: batByTourney, bowlingByTournament: bwlByTourney } });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    sendInternalError(res, "Load player", err);
   }
 };
 
@@ -535,7 +536,7 @@ exports.deletePlayer = async (req, res) => {
     await Player.findByIdAndDelete(req.params.id);
     res.json({ success: true, message: "Player deleted" });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    sendInternalError(res, "Delete player", err);
   }
 };
 
@@ -545,7 +546,7 @@ exports.getBattingRankings = async (req, res) => {
     const players = await getPointsRankings(req.query);
     res.json({ success: true, players });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    sendInternalError(res, "Load batting rankings", err);
   }
 };
 
@@ -555,7 +556,7 @@ exports.getBowlingRankings = async (req, res) => {
     const players = await getPointsRankings(req.query);
     res.json({ success: true, players });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    sendInternalError(res, "Load bowling rankings", err);
   }
 };
 
@@ -565,7 +566,7 @@ exports.getAllRounderRankings = async (req, res) => {
     const players = await getPointsRankings(req.query);
     res.json({ success: true, players });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    sendInternalError(res, "Load all-rounder rankings", err);
   }
 };
 
@@ -575,12 +576,34 @@ exports.getPointsRankings = async (req, res) => {
     const players = await getPointsRankings(req.query);
     res.json({ success: true, players });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    sendInternalError(res, "Load points rankings", err);
   }
 };
 
 // Rebuild career and format-specific stats for all players from completed matches
-exports.rebuildAllPlayerStats = async () => {
+let playerStatsRebuildQueue = Promise.resolve();
+let onPlayerStatsRebuildSuccess = null;
+
+exports.setPlayerStatsRebuildSuccessNotifier = (notifier) => {
+  if (notifier !== null && typeof notifier !== "function") {
+    throw new TypeError("Player-stat rebuild success notifier must be a function or null");
+  }
+  // A single replaceable callback keeps this process connected to one startup scheduler.
+  onPlayerStatsRebuildSuccess = notifier;
+};
+
+const notifyPlayerStatsRebuildSuccess = () => {
+  if (!onPlayerStatsRebuildSuccess) return;
+  try {
+    onPlayerStatsRebuildSuccess();
+  } catch (error) {
+    console.error("Player-stat rebuild success notification failed", {
+      name: error?.name || "Error",
+      code: error?.code,
+    });
+  }
+};
+const rebuildAllPlayerStatsOnce = async () => {
   try {
     const players = await Player.find({});
     const matches = await Match.find({ status: "completed" }).lean();
@@ -788,9 +811,27 @@ exports.rebuildAllPlayerStats = async () => {
     console.log(`Successfully rebuilt stats for ${players.length} players!`);
     return true;
   } catch (error) {
-    console.error("rebuildAllPlayerStats failed:", error);
+    console.error("rebuildAllPlayerStats failed", {
+      name: error?.name || "Error",
+      code: error?.code,
+    });
     return false;
   }
+};
+
+// Startup retries and request-triggered rebuilds share one process-local queue.
+// Every queued run recomputes from the current Match and base-stat source data.
+exports.rebuildAllPlayerStats = (options = {}) => {
+  const shouldRun = typeof options?.shouldRun === "function" ? options.shouldRun : () => true;
+  const runQueuedRebuild = async () => {
+    if (!shouldRun()) return false;
+    const result = await rebuildAllPlayerStatsOnce();
+    if (result === true) notifyPlayerStatsRebuildSuccess();
+    return result;
+  };
+  const rebuild = playerStatsRebuildQueue.then(runQueuedRebuild, runQueuedRebuild);
+  playerStatsRebuildQueue = rebuild.then(() => undefined, () => undefined);
+  return rebuild;
 };
 
 exports._test = {

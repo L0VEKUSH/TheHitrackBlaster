@@ -1,8 +1,21 @@
 // src/pages/admin/AdminMatchForm.jsx
-import { useEffect, useState, useCallback } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { useEffect, useState, useCallback, useRef } from "react";
+import { Link, useParams, useNavigate } from "react-router-dom";
 import api, { matchAPI, tournamentAPI, playerAPI } from "../../services/api";
+import { useAuth } from "../../context/AuthContext";
 import AutocompleteInput from "../../components/common/AutocompleteInput";
+import {
+  classifyMatchCreateResponse,
+  classifyMatchUpdateResponse,
+  matchUpdateOutcomeMessage,
+} from "../../utils/matchUpdateOutcome.js";
+import {
+  clearPendingMatchCreate,
+  createSubmissionBlocked,
+  persistPendingMatchCreate,
+  readPendingMatchCreate,
+  reconcilePendingMatchCreate,
+} from "../../utils/matchCreateRecovery.js";
 import dayjs from "dayjs";
 
 const FORMATS = ["T20","T20I","RMC","Test","IPL","WPL","T10","T8"];
@@ -207,6 +220,12 @@ export default function AdminMatchForm() {
   const { id }    = useParams();
   const isEdit    = !!id;
   const navigate  = useNavigate();
+  const { admin } = useAuth();
+  // AuthContext receives this stable database ID from the authenticated admin response.
+  // Never use email, a token, or other personal/authentication data for local recovery keys.
+  const adminId = String(admin?.id || admin?._id || "").trim();
+  const activeAdminIdRef = useRef(adminId);
+  activeAdminIdRef.current = adminId;
 
   const [form, setForm] = useState({
     teamA:"", teamB:"", teamAShort:"", teamBShort:"",
@@ -219,7 +238,16 @@ export default function AdminMatchForm() {
   const [tournaments, setTournaments] = useState([]);
   const [loading,     setLoading]     = useState(false);
   const [saving,      setSaving]      = useState(false);
+  const [matchStateVersion, setMatchStateVersion] = useState(null);
   const [error,       setError]       = useState("");
+  const [partialSuccess, setPartialSuccess] = useState(null);
+  const [submissionBlocked, setSubmissionBlocked] = useState(false);
+  const [createRecovery, setCreateRecovery] = useState(null);
+  const [createRecoveryAdminId, setCreateRecoveryAdminId] = useState(adminId);
+  const [createRecoveryReady, setCreateRecoveryReady] = useState(false);
+  const [createRecoveryChecking, setCreateRecoveryChecking] = useState(false);
+  const [leaderboardRetrying, setLeaderboardRetrying] = useState(false);
+  const [leaderboardRetryMessage, setLeaderboardRetryMessage] = useState("");
   const [rosters, setRosters] = useState({
     teamAPlayingXI: emptyRoster(),
     teamBPlayingXI: emptyRoster(),
@@ -227,6 +255,83 @@ export default function AdminMatchForm() {
   const [rosterLocked, setRosterLocked] = useState(false);
   const [resolutionIssues, setResolutionIssues] = useState([]);
   const [persistedMatchId, setPersistedMatchId] = useState("");
+  const assignmentOperationIds = useRef(new Map());
+
+  const reconcileCreateRecovery = useCallback(async (operation) => {
+    const recoveryAdminId = adminId;
+    setCreateRecoveryChecking(true);
+    const result = await reconcilePendingMatchCreate(operation, (operationId) =>
+      matchAPI.getOperationStatus(operationId));
+    // Keep storage scoped to the administrator who owns this request, and do not let
+    // a late response for a previous account replace the current account's UI state.
+    if (activeAdminIdRef.current !== recoveryAdminId) return result;
+    if (result.kind === "terminal") {
+      const cleared = clearPendingMatchCreate(recoveryAdminId, operation.operationId, result.status);
+      if (!cleared) {
+        const unresolved = { ...result, kind: "unresolved", status: "local-recovery-state-not-cleared" };
+        setCreateRecoveryAdminId(recoveryAdminId);
+        setCreateRecovery(unresolved);
+        setSubmissionBlocked(true);
+        setCreateRecoveryChecking(false);
+        return unresolved;
+      }
+      const terminal = { ...result, matchId: result.matchId || operation.matchId || "" };
+      setCreateRecoveryAdminId(recoveryAdminId);
+      setCreateRecovery(terminal);
+      if (result.matchId) setPersistedMatchId(result.matchId);
+      if (result.status === "failed" || result.status === "deleted") {
+        assignmentOperationIds.current.delete("create");
+      }
+      // Keep this form from being submitted again after confirming its create.
+      setSubmissionBlocked(result.status === "completed");
+      setCreateRecoveryChecking(false);
+      return terminal;
+    }
+
+    const unresolvedOperation = {
+      operationId: result.operationId || operation.operationId,
+      matchId: result.matchId || operation.matchId || "",
+      createdAt: operation.createdAt,
+    };
+    try {
+      persistPendingMatchCreate(unresolvedOperation, recoveryAdminId);
+      setCreateRecoveryAdminId(recoveryAdminId);
+      setCreateRecovery({ ...result, ...unresolvedOperation, kind: "unresolved" });
+    } catch {
+      setCreateRecoveryAdminId(recoveryAdminId);
+      setCreateRecovery({ ...result, ...unresolvedOperation, kind: "unavailable", status: "local-storage-unavailable" });
+    }
+    setSubmissionBlocked(true);
+    setCreateRecoveryChecking(false);
+    return { ...result, ...unresolvedOperation, kind: "unresolved" };
+  }, [adminId]);
+
+  useEffect(() => {
+    setCreateRecoveryAdminId(adminId);
+    setCreateRecoveryReady(false);
+    setCreateRecoveryChecking(false);
+    setPartialSuccess(null);
+    if (isEdit) {
+      setCreateRecoveryReady(true);
+      return;
+    }
+    const stored = readPendingMatchCreate(adminId);
+    if (stored.kind === "none") {
+      setCreateRecoveryAdminId(adminId);
+      setCreateRecovery(null);
+      setSubmissionBlocked(false);
+      setCreateRecoveryReady(true);
+      return;
+    }
+    setCreateRecoveryAdminId(adminId);
+    setCreateRecovery(stored);
+    setSubmissionBlocked(createSubmissionBlocked(stored));
+    if (stored.kind === "pending") {
+      reconcileCreateRecovery(stored.operation).finally(() => setCreateRecoveryReady(true));
+    } else {
+      setCreateRecoveryReady(true);
+    }
+  }, [adminId, id, isEdit, reconcileCreateRecovery]);
 
   useEffect(() => {
     tournamentAPI.getAll().then(({ data }) => setTournaments(data.tournaments || []));
@@ -234,6 +339,7 @@ export default function AdminMatchForm() {
       setLoading(true);
       matchAPI.getById(id).then(({ data }) => {
         const m = data.match;
+        setMatchStateVersion(Number(m.stateVersion ?? m.__v ?? 0));
         setForm({
           teamA: m.teamA||"", teamB: m.teamB||"",
           teamAShort: m.teamAShort||"", teamBShort: m.teamBShort||"",
@@ -260,6 +366,9 @@ export default function AdminMatchForm() {
 
   const submit = async (e) => {
     e.preventDefault();
+    const submittedAdminId = adminId;
+    const recoveryReadyForCurrentAdmin = createRecoveryReady && createRecoveryAdminId === adminId;
+    if (saving || submissionBlocked || (!isEdit && !recoveryReadyForCurrentAdmin)) return;
     if (!form.teamA || !form.teamB) { setError("Both team names are required"); return; }
     const rosterConfigured = [rosters.teamAPlayingXI, rosters.teamBPlayingXI]
       .some((roster) => roster.playingXI.length > 0 || roster.substitutes.length > 0);
@@ -274,16 +383,130 @@ export default function AdminMatchForm() {
         }
       }
     }
-    setSaving(true); setError("");
+    setSaving(true); setError(""); setPartialSuccess(null); setLeaderboardRetryMessage("");
+    let partialOutcome = null;
+    let createOperation = null;
+    let createRequestStarted = false;
+    let createConfirmedMatchId = "";
     try {
       const payload = { ...form, overs: Number(form.overs)||20 };
-      if (!payload.tournament) delete payload.tournament;
       let targetMatchId = id || persistedMatchId;
+      if (!payload.tournament) {
+        if (targetMatchId) payload.tournament = null;
+        else delete payload.tournament;
+      }
+      const operationKey = targetMatchId ? `match:${targetMatchId}` : "create";
+      if (!assignmentOperationIds.current.has(operationKey)) {
+        assignmentOperationIds.current.set(operationKey, globalThis.crypto.randomUUID());
+      }
+      payload.assignmentOperationId = assignmentOperationIds.current.get(operationKey);
       if (targetMatchId) {
-        await matchAPI.update(targetMatchId, payload);
+        payload.expectedStateVersion = matchStateVersion;
+        const response = await matchAPI.update(targetMatchId, payload);
+        if (response.status === 202) {
+          partialOutcome = classifyMatchUpdateResponse(response);
+          partialOutcome.tournamentId = partialOutcome.tournamentId || form.tournament;
+          if (!partialOutcome.tournamentIds?.length && form.tournament) {
+            partialOutcome.tournamentIds = [String(form.tournament)];
+          }
+          setPartialSuccess(partialOutcome);
+          setSubmissionBlocked(partialOutcome.blockResubmission);
+          if (partialOutcome.matchId) {
+            targetMatchId = partialOutcome.matchId;
+            setPersistedMatchId(partialOutcome.matchId);
+          }
+          if (!partialOutcome.confirmedSaved) return;
+        }
       } else {
-        const { data } = await matchAPI.create(payload);
+        createOperation = {
+          operationId: payload.assignmentOperationId,
+          matchId: "",
+          createdAt: new Date().toISOString(),
+        };
+        try {
+          persistPendingMatchCreate(createOperation, adminId);
+        } catch {
+          setCreateRecoveryAdminId(adminId);
+          setCreateRecovery({ kind: "unavailable", status: "local-storage-unavailable" });
+          setSubmissionBlocked(true);
+          setError("This browser could not save the create recovery ID, so the match was not sent. Restore browser storage before trying again.");
+          return;
+        }
+        setCreateRecoveryAdminId(adminId);
+        setCreateRecovery({ kind: "pending", operation: createOperation });
+        setSubmissionBlocked(true);
+        createRequestStarted = true;
+        const response = await matchAPI.create(payload);
+        if (activeAdminIdRef.current !== submittedAdminId) return;
+        const { data } = response;
+        if (response.status === 202) {
+          partialOutcome = classifyMatchCreateResponse(response);
+          partialOutcome.operationId = partialOutcome.operationId || createOperation.operationId;
+          createOperation = { ...createOperation, matchId: partialOutcome.matchId || "" };
+          try { persistPendingMatchCreate(createOperation, adminId); } catch { /* keep the in-memory block and reconcile below */ }
+          setPartialSuccess(partialOutcome);
+          setSubmissionBlocked(partialOutcome.blockResubmission);
+          if (partialOutcome.matchId) setPersistedMatchId(partialOutcome.matchId);
+          if (!partialOutcome.confirmedSaved) {
+            const reconciled = await reconcileCreateRecovery(createOperation);
+            if (activeAdminIdRef.current !== submittedAdminId) return;
+            if (reconciled.kind === "terminal" && reconciled.status === "completed") {
+              setPartialSuccess({
+                kind: "partial", confirmedSaved: true, blockResubmission: true,
+                operationId: createOperation.operationId, matchId: reconciled.matchId,
+                pending: [], tournamentRecoveryNeeded: false,
+              });
+            } else if (reconciled.kind === "terminal") {
+              setPartialSuccess(null);
+              setError(`The create operation is confirmed ${reconciled.status}. Review its status before starting another create.`);
+            }
+            return;
+          }
+          const confirmed = await reconcileCreateRecovery(createOperation);
+          if (activeAdminIdRef.current !== submittedAdminId) return;
+          if (confirmed.kind !== "terminal" || confirmed.status !== "completed") {
+            if (confirmed.kind === "terminal") {
+              setPartialSuccess(null);
+              setError(`The create operation is confirmed ${confirmed.status}. Review its status before starting another create.`);
+            }
+            return;
+          }
+          partialOutcome = null;
+          setPartialSuccess(null);
+        }
         targetMatchId = data.match?._id || data.match?.id;
+        if (response.status !== 202) {
+          if (data?.success !== true || !targetMatchId) {
+            partialOutcome = {
+              kind: "uncertain", confirmedSaved: false, blockResubmission: true,
+              operationId: createOperation.operationId, matchId: "",
+            };
+            setPartialSuccess(partialOutcome);
+            const reconciled = await reconcileCreateRecovery(createOperation);
+            if (activeAdminIdRef.current !== submittedAdminId) return;
+            if (reconciled.kind === "terminal" && reconciled.status === "completed") {
+              setPartialSuccess({
+                kind: "partial", confirmedSaved: true, blockResubmission: true,
+                operationId: createOperation.operationId, matchId: reconciled.matchId,
+                pending: [], tournamentRecoveryNeeded: false,
+              });
+            } else if (reconciled.kind === "terminal") {
+              setPartialSuccess(null);
+              setError(`The create operation is confirmed ${reconciled.status}. Review its status before starting another create.`);
+            }
+            return;
+          }
+          const confirmed = await reconcileCreateRecovery({ ...createOperation, matchId: String(targetMatchId) });
+          if (activeAdminIdRef.current !== submittedAdminId) return;
+          if (confirmed.kind !== "terminal" || confirmed.status !== "completed") {
+            setPartialSuccess({
+              kind: "uncertain", confirmedSaved: false, blockResubmission: true,
+              operationId: createOperation.operationId, matchId: String(targetMatchId),
+            });
+            return;
+          }
+        }
+        createConfirmedMatchId = String(targetMatchId || "");
         setPersistedMatchId(targetMatchId || "");
       }
       if (rosterConfigured && !rosterLocked) {
@@ -293,8 +516,46 @@ export default function AdminMatchForm() {
         });
       }
       setResolutionIssues([]);
+      if (partialOutcome) return;
       navigate("/admin/matches");
     } catch (err) {
+      if (createRequestStarted && createOperation) {
+        if (activeAdminIdRef.current !== submittedAdminId) return;
+        if (createConfirmedMatchId) {
+          setPartialSuccess({
+            kind: "partial", confirmedSaved: true, blockResubmission: true,
+            operationId: createOperation.operationId, matchId: createConfirmedMatchId,
+            pending: ["playing XI update"], tournamentRecoveryNeeded: false,
+            followUpError: "The match was created, but the separate Playing XI update did not finish. Do not create the match again; open the saved match to inspect it.",
+          });
+          return;
+        }
+        const recovered = await reconcileCreateRecovery(createOperation);
+        if (activeAdminIdRef.current !== submittedAdminId) return;
+        if (recovered.kind === "terminal" && recovered.status === "completed") {
+          setPartialSuccess({
+            kind: "partial", confirmedSaved: true, blockResubmission: true,
+            operationId: createOperation.operationId, matchId: recovered.matchId || createOperation.matchId,
+            pending: [], tournamentRecoveryNeeded: false,
+          });
+        } else if (recovered.kind !== "terminal") {
+          setPartialSuccess({
+            kind: "uncertain", confirmedSaved: false, blockResubmission: true,
+            operationId: createOperation.operationId, matchId: recovered.matchId || createOperation.matchId,
+          });
+          setError("The create response was not confirmed. The original operation is preserved; reconcile it before starting another create.");
+        } else {
+          setError(`The create operation is confirmed ${recovered.status}. Review its status before starting another create.`);
+        }
+        return;
+      }
+      if (partialOutcome) {
+        setPartialSuccess((current) => ({
+          ...(current || partialOutcome),
+          followUpError: "The match was saved, but a separate roster update did not finish. Do not resubmit the match; inspect it from the match list before making another change.",
+        }));
+        return;
+      }
       const response = err.response?.data;
       if (response?.code === "PLAYER_RESOLUTION_REQUIRED" && Array.isArray(response.resolutionIssues)) {
         setResolutionIssues(response.resolutionIssues);
@@ -306,6 +567,42 @@ export default function AdminMatchForm() {
         setError(details || response?.message || "Failed to save match");
       }
     } finally { setSaving(false); }
+  };
+
+  const retryLeaderboardPublication = async () => {
+    const tournamentIds = partialSuccess?.tournamentIds || [];
+    if (tournamentIds.length === 0 || leaderboardRetrying) return;
+    setLeaderboardRetrying(true);
+    setLeaderboardRetryMessage("");
+    try {
+      const outcomes = await Promise.all(tournamentIds.map(async (tournamentId) => {
+        const { data } = await tournamentAPI.rebuildLeaderboards(tournamentId);
+        return { tournamentId, status: data?.publication?.status || "unconfirmed" };
+      }));
+      const published = outcomes.filter((outcome) => outcome.status === "published").length;
+      const skipped = outcomes.filter((outcome) => outcome.status === "skipped").length;
+      if (published === outcomes.length) {
+        setLeaderboardRetryMessage("Leaderboard projections were published for all affected tournaments.");
+        setPartialSuccess((current) => current ? {
+          ...current,
+          pending: (current.pending || []).filter((item) => item !== "player leaderboard"),
+          leaderboardStatus: "rebuilt",
+          publicationOutcomes: (current.publicationOutcomes || []).map((outcome) => ({
+            ...outcome,
+            publicationStatus: "published",
+            reason: undefined,
+          })),
+        } : current);
+      } else if (skipped > 0) {
+        setLeaderboardRetryMessage("Some leaderboard values were calculated, but their projections were not published because source markers are invalid. Those projections remain pending.");
+      } else {
+        setLeaderboardRetryMessage("The server did not confirm publication for every affected tournament. Any unconfirmed projections remain pending.");
+      }
+    } catch (retryError) {
+      setLeaderboardRetryMessage("Leaderboard publication could not be confirmed for every affected tournament. Retry it from this page later.");
+    } finally {
+      setLeaderboardRetrying(false);
+    }
   };
 
   const applyResolution = (issue, candidate) => {
@@ -328,6 +625,9 @@ export default function AdminMatchForm() {
     </div>
   );
 
+  const visibleCreateRecovery = createRecoveryAdminId === adminId ? createRecovery : null;
+  const createRecoveryReadyForCurrentAdmin = createRecoveryReady && createRecoveryAdminId === adminId;
+
   return (
     <div className="max-w-6xl">
       {/* Header */}
@@ -348,6 +648,74 @@ export default function AdminMatchForm() {
       </div>
 
       <form onSubmit={submit} className="space-y-6">
+        {visibleCreateRecovery && (
+          <div className="space-y-3 rounded-xl border border-amber-500/40 bg-amber-950/40 px-4 py-4 text-sm text-amber-100" role="status" aria-live="polite">
+            {visibleCreateRecovery.status === "completed" ? (
+              <p>A previous match creation is confirmed. Do not submit this form again for that match.</p>
+            ) : visibleCreateRecovery.status === "deleted" ? (
+              <p>The previous create operation is tombstoned because its match was deleted. Replaying that operation cannot recreate it.</p>
+            ) : visibleCreateRecovery.status === "failed" ? (
+              <p>The previous create operation and its assignment cleanup are confirmed failed. You can correct the form and start a new operation.</p>
+            ) : (
+              <p>The previous match create may still have succeeded. Reconcile its original operation before starting another create.</p>
+            )}
+            {visibleCreateRecovery.stale && <p>This saved recovery record is old, but it remains unresolved until the server confirms its outcome.</p>}
+            {visibleCreateRecovery.status && !["completed", "deleted", "failed"].includes(visibleCreateRecovery.status) && (
+              <p>Current status: {visibleCreateRecovery.status}.</p>
+            )}
+            <div className="flex flex-wrap gap-x-5 gap-y-2 font-semibold">
+              {visibleCreateRecovery.matchId && visibleCreateRecovery.status === "completed" && (
+                <Link className="underline" to={`/admin/matches/${visibleCreateRecovery.matchId}/edit`}>Open confirmed match</Link>
+              )}
+              {visibleCreateRecovery.operationId && visibleCreateRecovery.status !== "completed" && visibleCreateRecovery.status !== "deleted" && visibleCreateRecovery.status !== "failed" && (
+                <button type="button" disabled={createRecoveryChecking} onClick={() => reconcileCreateRecovery(visibleCreateRecovery.operation || visibleCreateRecovery)} className="underline disabled:opacity-50">
+                  {createRecoveryChecking ? "Checking operation…" : "Check create status"}
+                </button>
+              )}
+              <Link className="underline" to="/admin/matches">Open match list</Link>
+            </div>
+          </div>
+        )}
+        {partialSuccess && (
+          <div className="space-y-3 rounded-xl border border-amber-500/40 bg-amber-950/40 px-4 py-4 text-sm text-amber-100" role="status" aria-live="polite">
+            <p className="font-bold">
+              {partialSuccess.confirmedSaved
+                ? partialSuccess.pending?.length === 0 && partialSuccess.leaderboardStatus === "rebuilt"
+                  ? "Match saved; leaderboard publication is complete"
+                  : "Match saved; follow-up work is pending"
+                : "Match update status is unclear"}
+            </p>
+            <p>{matchUpdateOutcomeMessage(partialSuccess)}</p>
+            {partialSuccess.publicationOutcomes?.some((outcome) => outcome.publicationStatus === "skipped") && (
+              <p>Leaderboard values were calculated, but source markers prevented publishing the stored projection.</p>
+            )}
+            {partialSuccess.publicationOutcomes?.some((outcome) => outcome.publicationStatus === "failed") && (
+              <p>A leaderboard rebuild failed; no fresh publication was confirmed.</p>
+            )}
+            {partialSuccess.followUpError && <p>{partialSuccess.followUpError}</p>}
+            <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm font-semibold">
+              <Link className="underline" to="/admin/matches">Open match list</Link>
+              {partialSuccess.tournamentRecoveryNeeded && (partialSuccess.tournamentIds || []).map((tournamentId) => (
+                <Link key={tournamentId} className="underline" to={`/tournaments/${tournamentId}`}>
+                  {partialSuccess.pending?.includes("points table")
+                    ? "Open tournament details to refresh standings"
+                    : "Open affected tournament"}
+                </Link>
+              ))}
+              {partialSuccess.pending?.includes("player leaderboard") && partialSuccess.tournamentIds?.length > 0 && (
+                <button
+                  type="button"
+                  disabled={leaderboardRetrying}
+                  onClick={retryLeaderboardPublication}
+                  className="underline disabled:opacity-50"
+                >
+                  {leaderboardRetrying ? "Retrying leaderboard…" : "Retry leaderboard publication"}
+                </button>
+              )}
+            </div>
+            {leaderboardRetryMessage && <p>{leaderboardRetryMessage}</p>}
+          </div>
+        )}
         {error && (
           <div className="bg-red-950/50 border border-red-500/30 text-red-400 text-sm px-4 py-3 rounded-xl font-bold">
             ⚠️ {error}
@@ -532,7 +900,7 @@ export default function AdminMatchForm() {
 
         {/* ── Actions ── */}
         <div className="flex gap-3 pt-2">
-          <button type="submit" disabled={saving}
+          <button type="submit" disabled={saving || submissionBlocked || (!isEdit && !createRecoveryReadyForCurrentAdmin)}
             className="flex-1 sm:flex-none py-4 px-10 rounded-2xl bg-brand-500 hover:bg-brand-400
                        text-white font-black uppercase tracking-widest text-sm shadow-xl shadow-brand-900/40
                        transition-all transform hover:-translate-y-0.5 active:scale-95 disabled:opacity-40">

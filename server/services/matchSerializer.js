@@ -101,6 +101,14 @@ const serializeMatch = (match) => {
   }
   delete plain.processedActions;
   delete plain.redoStack;
+  for (const field of [
+    "creationOperationId",
+    "creationRequestHash",
+    "lastTournamentAssignmentOperationId",
+    "lastTournamentAssignmentRequestHash",
+    "lastTournamentAssignmentSourceId",
+    "lastTournamentAssignmentDestinationId",
+  ]) delete plain[field];
   return plain;
 };
 

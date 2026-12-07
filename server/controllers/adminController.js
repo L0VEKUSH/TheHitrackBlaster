@@ -1,4 +1,6 @@
 const { Admin } = require("../models/other");
+const { sendInternalError } = require("../utils/controllerError");
+const { validationStatus } = require("../utils/input");
 
 const serializeAdmin = (admin) => ({
   id: admin._id,
@@ -15,7 +17,7 @@ exports.getAdmins = async (req, res) => {
     const admins = await Admin.find().select("-password").sort({ role: -1, createdAt: 1 });
     res.json({ success: true, data: admins.map(serializeAdmin) });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    sendInternalError(res, "Load admins", err);
   }
 };
 
@@ -25,7 +27,7 @@ exports.getAdmin = async (req, res) => {
     if (!admin) return res.status(404).json({ success: false, message: "Admin not found" });
     res.json({ success: true, data: serializeAdmin(admin) });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    sendInternalError(res, "Load admin", err);
   }
 };
 
@@ -54,7 +56,13 @@ exports.createAdmin = async (req, res) => {
 
     res.status(201).json({ success: true, data: serializeAdmin(admin) });
   } catch (err) {
-    res.status(400).json({ success: false, message: err.message });
+    if (err.code === 11000) {
+      return res.status(409).json({ success: false, message: "An admin with this email already exists" });
+    }
+    if (validationStatus(err) === 400) {
+      return res.status(400).json({ success: false, message: "Invalid admin data" });
+    }
+    sendInternalError(res, "Create admin", err);
   }
 };
 
@@ -94,7 +102,13 @@ exports.updateAdmin = async (req, res) => {
     await admin.save();
     res.json({ success: true, data: serializeAdmin(admin) });
   } catch (err) {
-    res.status(400).json({ success: false, message: err.message });
+    if (err.code === 11000) {
+      return res.status(409).json({ success: false, message: "Another admin already uses that email" });
+    }
+    if (validationStatus(err) === 400) {
+      return res.status(400).json({ success: false, message: "Invalid admin data" });
+    }
+    sendInternalError(res, "Update admin", err);
   }
 };
 
@@ -117,6 +131,6 @@ exports.deleteAdmin = async (req, res) => {
     await admin.deleteOne();
     res.json({ success: true, message: "Admin removed" });
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message });
+    sendInternalError(res, "Delete admin", err);
   }
 };

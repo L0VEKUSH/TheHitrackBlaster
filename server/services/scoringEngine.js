@@ -320,6 +320,47 @@ const normalizeWicketType = (value) => {
   return WICKET_ALIASES[raw] || WICKET_ALIASES[raw.toLowerCase()] || "";
 };
 
+const canResumeRetiredHurt = (events, participant) => {
+  if (!Array.isArray(events) || !participant) return false;
+  const orderedEvents = events
+    .map((event) => clone(asObject(event)))
+    .filter(Boolean)
+    .sort((left, right) => finiteNumber(left.sequence) - finiteNumber(right.sequence));
+  const isRetirementOf = (event, player) => event?.type === BALL && event.isWicket &&
+    normalizeWicketType(event.wicketType) === "retiredHurt" &&
+    sameParticipant(identityReference(
+      event.outPlayerId,
+      event.outPlayerNameSnapshot || event.outPlayerName,
+    ), player);
+
+  let lastRetirementIndex = -1;
+  orderedEvents.forEach((event, index) => {
+    if (isRetirementOf(event, participant)) lastRetirementIndex = index;
+  });
+  if (lastRetirementIndex < 0) return false;
+
+  let returnWindowOpen = false;
+  for (const event of orderedEvents.slice(lastRetirementIndex + 1)) {
+    if (event?.type === BALL && event.isWicket) {
+      const wicketType = normalizeWicketType(event.wicketType);
+      if (wicketType && (wicketType !== "retiredHurt" || !sameParticipant(identityReference(
+        event.outPlayerId,
+        event.outPlayerNameSnapshot || event.outPlayerName,
+      ), participant))) {
+        returnWindowOpen = true;
+        continue;
+      }
+    }
+    if (returnWindowOpen) {
+      if (event?.type === END_INNINGS) return false;
+      if (event?.type === ADD_BATTER || event?.type === BALL) {
+        returnWindowOpen = false;
+      }
+    }
+  }
+  return returnWindowOpen;
+};
+
 const isBowlerCreditedWicket = (event) => Boolean(
   event.isWicket &&
   event.extraType !== "noBall" &&
@@ -669,6 +710,9 @@ const applyAddBatter = (state, event) => {
     state.batsmen.push(batter);
   } else if (!batter.isActive && activeBefore.length < 2) {
     batter.isActive = true;
+    if (String(batter.dismissal || "").trim().toLowerCase() === "retired hurt") {
+      batter.dismissal = "";
+    }
   }
   if (!batter.playerId && event.playerId) batter.playerId = cleanName(event.playerId);
 
@@ -767,7 +811,7 @@ const applyDelivery = (state, event, replayContext) => {
   let bowler;
   if (!administrativeAction) {
     striker.runs += event.batsmanRuns;
-    if (event.legalDelivery) striker.balls += 1;
+    if (event.extraType !== "wide") striker.balls += 1;
     if (event.batsmanRuns === 4) striker.fours += 1;
     if (event.batsmanRuns === 6) striker.sixes += 1;
     addBattingMilestones(state, striker, event);
@@ -1128,6 +1172,7 @@ module.exports = {
   EXTRA_TYPES,
   ScoringError,
   activeBatters,
+  canResumeRetiredHurt,
   canonicalizeBallEvent,
   cleanName,
   clone,

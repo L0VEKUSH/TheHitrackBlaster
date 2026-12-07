@@ -10,8 +10,11 @@ const morgan = require("morgan");
 const rateLimit = require("express-rate-limit");
 const mongoSanitize = require("express-mongo-sanitize");
 const connectDB = require("./config/db");
-const { runDatabaseBackup, startAutomaticBackups, stopAutomaticBackups, canRunBackups } = require("./config/backupManager");
 const mongoose = require("mongoose");
+const { createStartupStatsRebuildScheduler } = require("./utils/startupStatsRebuildScheduler");
+const { processInstanceId: assignmentClaimInstanceId } = require("./utils/tournamentAssignmentClaims");
+const { prefixImageUrls } = require("./utils/imageUrlCompatibility");
+const { mountUploadDelivery } = require("./routes/uploadDelivery");
 const { validatePayloadSize, sanitizeInput } = require("./middleware/validation");
 const { validateProductionSecrets } = require("./utils/securityConfig");
 
@@ -126,11 +129,27 @@ const io = new Server(server, {
 
 /* ── DATABASE INITIALIZATION WITH RETRY ────────────── */
 let dbConnected = false;
-let autoBackupsStarted = false;
-let statsRebuildScheduled = false;
 let databaseConnectInFlight = null;
 let databaseReconnectTimer = null;
 let shuttingDown = false;
+const playerStatsController = require("./controllers/playerController");
+const startupStatsRebuildScheduler = createStartupStatsRebuildScheduler({
+  rebuild: ({ shouldRun } = {}) => playerStatsController.rebuildAllPlayerStats({ shouldRun }),
+  isConnected: () => dbConnected,
+  onFailure: (error) => {
+    if (error) {
+      console.error("Startup player stats rebuild failed; retry scheduled", {
+        name: error?.name || "Error",
+        code: error?.code,
+      });
+    } else {
+      console.error("Startup player stats rebuild returned failure; retry scheduled");
+    }
+  },
+});
+playerStatsController.setPlayerStatsRebuildSuccessNotifier(
+  startupStatsRebuildScheduler.notifySuccessfulRebuild,
+);
 const databaseReconnectIntervalMs = Math.max(
   5000,
   Number(process.env.DB_RECONNECT_INTERVAL_MS) || 15000
@@ -155,12 +174,17 @@ const scheduleDatabaseReconnect = () => {
 mongoose.connection.on("connected", () => {
   dbConnected = true;
   clearDatabaseReconnect();
+  void startupStatsRebuildScheduler.onConnected();
 });
 mongoose.connection.on("disconnected", () => {
   dbConnected = false;
+  startupStatsRebuildScheduler.onDisconnected();
   scheduleDatabaseReconnect();
 });
-mongoose.connection.on("error", () => { dbConnected = false; });
+mongoose.connection.on("error", () => {
+  dbConnected = false;
+  startupStatsRebuildScheduler.onDisconnected();
+});
 const initializeDB = async (maxAttempts = 3) => {
   if (dbConnected) return true;
   if (databaseConnectInFlight) return databaseConnectInFlight;
@@ -174,31 +198,7 @@ const initializeDB = async (maxAttempts = 3) => {
         clearDatabaseReconnect();
         console.log("✅ Database connected");
 
-        if (!autoBackupsStarted) {
-          const autoBackupIntervalMinutes = Number(process.env.AUTO_BACKUP_INTERVAL_MINUTES || 15);
-          const autoBackupRetention = Number(process.env.AUTO_BACKUP_RETENTION || 5);
-          if (canRunBackups()) {
-            startAutomaticBackups(autoBackupIntervalMinutes, autoBackupRetention);
-          } else {
-            console.warn("⚠️ Automatic backups disabled: mongodump not available and no S3 configured");
-          }
-          autoBackupsStarted = true;
-        }
-
-        if (!statsRebuildScheduled) {
-          statsRebuildScheduled = true;
-          try {
-            const { rebuildAllPlayerStats } = require("./controllers/playerController");
-            setImmediate(() => {
-              rebuildAllPlayerStats().catch(err =>
-                console.error("⚠️  Startup player stats rebuild failed:", err.message)
-              );
-            });
-          } catch (err) {
-            statsRebuildScheduled = false;
-            console.error("⚠️  Failed to schedule player stats rebuild:", err.message);
-          }
-        }
+        void startupStatsRebuildScheduler.onConnected();
         return true;
       } catch (err) {
         console.error(`❌ Database connection failed (attempt ${attempt}/${attempts}):`, err.message);
@@ -262,40 +262,13 @@ app.use(express.urlencoded({ extended: false, limit: "1mb" }));
 app.use(mongoSanitize());
 app.use(sanitizeInput);
 
-// Middleware to prefix relative /uploads/ paths with the server's absolute host URL
+// Normalize upload references for independently hosted frontend deployments.
 app.use((req, res, next) => {
   const originalJson = res.json;
   res.json = function (body) {
     const host = `${req.protocol}://${req.get("host")}`;
-    const prefixUploads = (obj) => {
-      if (!obj) return obj;
-      if (typeof obj === "string") {
-        if (obj.startsWith("/uploads/")) {
-          return `${host}${obj}`;
-        }
-        return obj;
-      }
-      if (Array.isArray(obj)) {
-        return obj.map(prefixUploads);
-      }
-      if (typeof obj === "object") {
-        if (typeof obj.toJSON === "function") {
-          return prefixUploads(obj.toJSON());
-        }
-        if (Object.prototype.toString.call(obj) === "[object Object]") {
-          const newObj = {};
-          for (const key in obj) {
-            if (Object.prototype.hasOwnProperty.call(obj, key)) {
-              newObj[key] = prefixUploads(obj[key]);
-            }
-          }
-          return newObj;
-        }
-      }
-      return obj;
-    };
     try {
-      const processedBody = prefixUploads(body);
+      const processedBody = prefixImageUrls(body, host);
       return originalJson.call(this, processedBody);
     } catch (err) {
       return originalJson.call(this, body);
@@ -333,11 +306,11 @@ const generalLimiter = rateLimit({
 app.use("/api", generalLimiter);
 
 // Stricter Rate Limiting for Auth/Login
-const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 10, message: { success: false, message: "Too many login attempts, please try again in 15 minutes." } });
+const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 10, message: { success: false, message: "Too many authentication attempts, please try again in 15 minutes." } });
+app.use("/api/auth/register", authLimiter);
 app.use("/api/auth/login", authLimiter);
 app.use("/api/auth/admin/login", authLimiter);
 app.use("/api/auth/admin/setup", authLimiter);
-app.use("/api/auth/unlock-secret", authLimiter);
 
 require("./socket/liveSocket")(io);
 const matchController = require("./controllers/matchController");
@@ -354,17 +327,13 @@ app.use("/api/tournaments", require("./routes/tournamentRoutes"));
 app.use("/api/management", require("./routes/managementRoutes"));
 app.use("/api/polls", require("./routes/pollRoutes"));
 app.use("/api/about-me", require("./routes/aboutMeRoutes"));
-app.use("/api/upload", require("./routes/uploadRoutes"));
+const uploadRoutes = require("./routes/uploadRoutes");
+app.use("/api/upload", uploadRoutes);
 
 const uploadsPath = path.join(__dirname, "public", "uploads");
-app.use("/uploads", express.static(uploadsPath));
-app.use("/uploads", (req, res) => {
-  res.sendFile(path.join(uploadsPath, "default.png"), err => {
-    if (err) {
-      res.status(404).json({ success: false, message: "Image not found" });
-    }
-  });
-});
+// When S3 is enabled, deliver only objects under its uploads/ prefix through
+// this backend route. The bucket itself can remain private.
+mountUploadDelivery(app, uploadRoutes, uploadsPath);
 app.use(express.static(path.join(__dirname, "public")));
 
 app.get("/api/health", (req, res) => {
@@ -432,22 +401,13 @@ app.use((err, req, res, _next) => {
 
 /* ── GRACEFUL SHUTDOWN ──────────────────────────────── */
 const gracefulShutdown = async (signal) => {
+  if (shuttingDown) return;
   console.log(`\n⚠️  ${signal} received. Gracefully shutting down...`);
   shuttingDown = true;
   clearDatabaseReconnect();
+  const pendingStartupRebuild = startupStatsRebuildScheduler.stop();
   clearInterval(memoryMonitor);
 
-  try {
-    const backupPath = runDatabaseBackup({ label: `shutdown-${signal.toLowerCase()}` });
-    if (backupPath) {
-      console.log(`✅ Crash backup created before shutdown: ${backupPath}`);
-    }
-  } catch (err) {
-    console.error("⚠️  Failed to create crash backup during shutdown:", err.message);
-  }
-
-  stopAutomaticBackups();
-  
   // Stop accepting new connections
   server.close(() => {
     console.log("✅ Server closed");
@@ -455,6 +415,18 @@ const gracefulShutdown = async (signal) => {
 
   // Disconnect Socket.IO clients
   io.disconnectSockets();
+
+  // Let an already-running startup rebuild finish, but keep shutdown bounded.
+  // A queued startup task carries a stop guard and cannot begin after this point.
+  let rebuildWaitTimer;
+  await Promise.race([
+    pendingStartupRebuild,
+    new Promise((resolve) => {
+      rebuildWaitTimer = setTimeout(resolve, 5000);
+      rebuildWaitTimer.unref?.();
+    }),
+  ]);
+  if (rebuildWaitTimer) clearTimeout(rebuildWaitTimer);
 
   // Close database connection
   try {
@@ -477,27 +449,11 @@ process.on("SIGINT", () => gracefulShutdown("SIGINT"));
 /* ── UNHANDLED ERROR HANDLERS ──────────────────────── */
 process.on("uncaughtException", (err) => {
   console.error("❌ Uncaught Exception:", err?.stack || err?.message || "Unknown exception");
-  try {
-    const backupPath = runDatabaseBackup({ label: "uncaught-exception" });
-    if (backupPath) {
-      console.log(`✅ Crash backup created after uncaught exception: ${backupPath}`);
-    }
-  } catch (backupErr) {
-    console.error("⚠️  Failed to create crash backup after uncaught exception:", backupErr.message);
-  }
   process.exit(1);
 });
 
 process.on("unhandledRejection", (reason) => {
   console.error("❌ Unhandled Rejection:", reason?.stack || reason?.message || String(reason));
-  try {
-    const backupPath = runDatabaseBackup({ label: "unhandled-rejection" });
-    if (backupPath) {
-      console.log(`✅ Crash backup created after unhandled rejection: ${backupPath}`);
-    }
-  } catch (backupErr) {
-    console.error("⚠️  Failed to create crash backup after unhandled rejection:", backupErr.message);
-  }
 });
 
 /* ── MEMORY MONITORING ──────────────────────────────── */
@@ -518,6 +474,7 @@ const startServer = async () => {
 
   console.log(`Configured allowed origins: ${allowAllOrigins ? "* (all origins)" : allowedOrigins.join(", ")}`);
   server.listen(PORT, () => {
+    console.log(`Assignment claim owner: instance ${assignmentClaimInstanceId}, pid ${process.pid}`);
     console.log(`🚀 The Hitrack blaster running on port ${PORT}`);
   });
 };

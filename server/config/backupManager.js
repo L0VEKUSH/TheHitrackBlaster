@@ -1,9 +1,11 @@
 const fs = require("fs");
 const path = require("path");
+const os = require("os");
+const crypto = require("crypto");
 const { spawnSync } = require("child_process");
 
 const defaultBackupRoot = path.resolve(__dirname, "..", "backups");
-let backupTimer = null;
+const incompleteBackupMarker = ".backup-incomplete";
 let backupInProgress = false;
 
 const ensureBackupRoot = () => {
@@ -11,18 +13,111 @@ const ensureBackupRoot = () => {
   return defaultBackupRoot;
 };
 
-const createBackupDir = (customPath) => {
-  const backupRoot = customPath ? path.resolve(customPath) : ensureBackupRoot();
-  if (!path.isAbsolute(backupRoot)) {
-    return path.resolve(backupRoot);
+const directoryIdentity = (directory) => {
+  const stats = fs.lstatSync(directory);
+  if (!stats.isDirectory() || stats.isSymbolicLink()) {
+    throw new Error("Backup directory is not the directory created for this run.");
   }
-  fs.mkdirSync(backupRoot, { recursive: true });
-  return backupRoot;
+  return { dev: stats.dev, ino: stats.ino, birthtimeMs: stats.birthtimeMs };
 };
 
-const runDatabaseBackup = ({ outputPath, label } = {}) => {
+const isOwnedDirectory = (directory, identity) => {
+  try {
+    const stats = fs.lstatSync(directory);
+    return stats.isDirectory() && !stats.isSymbolicLink() &&
+      stats.dev === identity.dev && stats.ino === identity.ino &&
+      stats.birthtimeMs === identity.birthtimeMs;
+  } catch (error) {
+    if (error.code === "ENOENT") return false;
+    throw error;
+  }
+};
+
+const hashFile = (filePath) => {
+  const descriptor = fs.openSync(filePath, "r");
+  const hash = crypto.createHash("sha256");
+  const buffer = Buffer.alloc(64 * 1024);
+  try {
+    let bytesRead;
+    while ((bytesRead = fs.readSync(descriptor, buffer, 0, buffer.length, null)) > 0) {
+      hash.update(buffer.subarray(0, bytesRead));
+    }
+    return hash.digest("hex");
+  } finally {
+    fs.closeSync(descriptor);
+  }
+};
+
+const collectBackupEntries = (root, current = root, entries = new Map()) => {
+  for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+    if (current === root && entry.name === incompleteBackupMarker) continue;
+    const entryPath = path.join(current, entry.name);
+    const relativePath = path.relative(root, entryPath);
+    if (entry.isSymbolicLink()) {
+      throw new Error("Backup output contains an unsupported filesystem entry.");
+    }
+    if (entry.isDirectory()) {
+      entries.set(relativePath, "directory");
+      collectBackupEntries(root, entryPath, entries);
+    } else if (entry.isFile()) {
+      entries.set(relativePath, `file:${hashFile(entryPath)}`);
+    } else {
+      throw new Error("Backup output contains an unsupported filesystem entry.");
+    }
+  }
+  return entries;
+};
+
+const verifyBackupOutput = (tempDir) => {
+  const entries = collectBackupEntries(tempDir);
+  if (![...entries.keys()].some((entry) => entry.toLowerCase().endsWith(".bson"))) {
+    throw new Error("mongodump completed without producing BSON data files.");
+  }
+};
+
+const copyDirectoryWithoutOverwrite = (sourceRoot, sourceDir, destinationDir) => {
+  for (const entry of fs.readdirSync(sourceDir, { withFileTypes: true })) {
+    if (sourceDir === sourceRoot && entry.name === incompleteBackupMarker) continue;
+    const sourcePath = path.join(sourceDir, entry.name);
+    const destinationPath = path.join(destinationDir, entry.name);
+    if (entry.isDirectory()) {
+      fs.mkdirSync(destinationPath, { mode: 0o700 });
+      copyDirectoryWithoutOverwrite(sourceRoot, sourcePath, destinationPath);
+    } else if (entry.isFile()) {
+      fs.copyFileSync(sourcePath, destinationPath, fs.constants.COPYFILE_EXCL);
+    } else {
+      throw new Error("Backup output contains an unsupported filesystem entry.");
+    }
+  }
+};
+
+const publishBackupWithoutOverwrite = (tempDir, finalDir) => {
+  fs.mkdirSync(finalDir, { mode: 0o700 });
+  const finalIdentity = directoryIdentity(finalDir);
+  const markerPath = path.join(finalDir, incompleteBackupMarker);
+  fs.writeFileSync(markerPath, "Backup publication incomplete.\n", { flag: "wx", mode: 0o600 });
+  copyDirectoryWithoutOverwrite(tempDir, tempDir, finalDir);
+  const sourceEntries = collectBackupEntries(tempDir);
+  const publishedEntries = collectBackupEntries(finalDir);
+  if (sourceEntries.size !== publishedEntries.size ||
+    [...sourceEntries].some(([name, value]) => publishedEntries.get(name) !== value)) {
+    throw new Error("Published backup does not match its temporary source.");
+  }
+  if (!isOwnedDirectory(finalDir, finalIdentity)) {
+    throw new Error("Backup publication directory changed before it could be finalized.");
+  }
+  fs.unlinkSync(markerPath);
+};
+
+const runDatabaseBackup = ({ outputPath, label, tempRoot = os.tmpdir() } = {}) => {
   if (backupInProgress) {
     console.warn("⚠️  Database backup already in progress. Skipping duplicate backup.");
+    return null;
+  }
+
+  const safeLabel = label === undefined ? undefined : String(label);
+  if (safeLabel && !/^[A-Za-z0-9_-]+$/.test(safeLabel)) {
+    console.error("❌ Backup label must contain only letters, digits, underscores, and hyphens.");
     return null;
   }
 
@@ -32,7 +127,7 @@ const runDatabaseBackup = ({ outputPath, label } = {}) => {
   }
 
   if (!canRunBackups()) {
-    console.error("❌ Automatic backups are unavailable because mongodump is not installed or configured.");
+    console.error("❌ Local backups are unavailable because mongodump is not installed or configured.");
     return null;
   }
 
@@ -40,45 +135,77 @@ const runDatabaseBackup = ({ outputPath, label } = {}) => {
   const backupRoot = outputPath ? path.resolve(outputPath) : ensureBackupRoot();
   const finalDir = outputPath
     ? backupRoot
-    : path.join(backupRoot, label ? `backup-${label}-${timestamp}` : `backup-${timestamp}`);
-  const tempDir = outputPath
-    ? path.join(path.dirname(backupRoot), `.tmp-backup-${timestamp}-${Math.random().toString(36).slice(2, 8)}`)
-    : path.join(backupRoot, `.tmp-backup-${timestamp}-${Math.random().toString(36).slice(2, 8)}`);
-
+    : path.join(backupRoot, safeLabel ? `backup-${safeLabel}-${timestamp}` : `backup-${timestamp}`);
+  fs.mkdirSync(path.dirname(finalDir), { recursive: true, mode: 0o700 });
+  if (fs.existsSync(finalDir)) {
+    console.error("❌ Backup destination already exists; choose a new output path to preserve existing data.");
+    return null;
+  }
   backupInProgress = true;
+  let tempParent;
+  let tempIdentity;
+  let completed = false;
   try {
-    fs.mkdirSync(tempDir, { recursive: true });
-    const result = spawnSync("mongodump", ["--uri", process.env.MONGO_URI, "--out", tempDir], {
-      stdio: "pipe",
-      shell: false
-    });
+    tempParent = fs.mkdtempSync(path.join(path.resolve(tempRoot), `hitrack-backup-run-${timestamp}-`));
+    tempIdentity = directoryIdentity(tempParent);
+    fs.writeFileSync(
+      path.join(tempParent, incompleteBackupMarker),
+      "Backup generation incomplete.\n",
+      { flag: "wx", mode: 0o600 }
+    );
+    fs.chmodSync(tempParent, 0o700);
+    if (!isOwnedDirectory(tempParent, tempIdentity)) {
+      throw new Error("Temporary backup directory changed before mongodump started.");
+    }
+    let result;
+    try {
+      result = spawnSync("mongodump", ["--uri", process.env.MONGO_URI, "--out", tempParent], {
+        stdio: "ignore",
+        shell: false
+      });
+    } catch {
+      console.error("❌ mongodump could not start.");
+      return null;
+    }
 
     if (result.error) {
       if (result.error.code === "ENOENT") {
         console.error("❌ mongodump is not installed or not available in PATH.");
       } else {
-        console.error("❌ Failed to run mongodump:", result.error.message);
+        console.error(`❌ mongodump could not start (error code ${result.error.code || "unknown"}).`);
       }
       return null;
     }
 
     if (result.status !== 0) {
-      const stderr = result.stderr.toString().trim();
       console.error(`❌ mongodump failed with exit code ${result.status}`);
-      if (stderr) console.error(stderr);
       return null;
     }
 
-    fs.renameSync(tempDir, finalDir);
+    if (!isOwnedDirectory(tempParent, tempIdentity)) {
+      throw new Error("Temporary backup directory changed during mongodump.");
+    }
+    verifyBackupOutput(tempParent);
+    publishBackupWithoutOverwrite(tempParent, finalDir);
+    completed = true;
+    console.warn(`⚠️  Private backup staging data was retained at ${tempParent}; automatic recursive cleanup is disabled.`);
     console.log(`✅ Database backup completed at ${finalDir}`);
     pruneOldBackups(backupRoot);
     return finalDir;
-  } catch (err) {
-    if (fs.existsSync(tempDir)) {
-      fs.rmSync(tempDir, { recursive: true, force: true });
-    }
-    throw err;
   } finally {
+    if (!completed && tempParent) {
+      let state = "backup staging path could not be verified; no cleanup was attempted";
+      try {
+        if (isOwnedDirectory(tempParent, tempIdentity)) {
+          state = "incomplete private backup staging data";
+        } else {
+          state = "backup staging path changed; no cleanup was attempted";
+        }
+      } catch {
+        state = "backup staging path could not be verified; no cleanup was attempted";
+      }
+      console.error(`⚠️  Retained ${state} at ${tempParent}.`);
+    }
     backupInProgress = false;
   }
 };
@@ -93,67 +220,39 @@ const isMongodumpAvailable = () => {
 };
 
 const canRunBackups = () => {
-  // Allow backups when an external S3 bucket is configured or mongodump is available
-  if (process.env.AUTO_BACKUP_S3_BUCKET) return true;
-  return isMongodumpAvailable();
+  return Boolean(process.env.MONGO_URI) && isMongodumpAvailable();
 };
 
 const pruneOldBackups = (backupRoot, maxBackups = Number(process.env.AUTO_BACKUP_RETENTION || 5)) => {
   try {
+    const retention = Number(maxBackups);
+    if (!Number.isInteger(retention) || retention < 1) {
+      console.error("⚠️  Backup retention must be a positive whole number; no backups were pruned.");
+      return;
+    }
+
     const entries = fs.readdirSync(backupRoot, { withFileTypes: true })
       .filter((entry) => entry.isDirectory() && entry.name.startsWith("backup-"))
+      .filter((entry) => !fs.existsSync(path.join(backupRoot, entry.name, incompleteBackupMarker)))
       .map((entry) => ({
         name: entry.name,
-        path: path.join(backupRoot, entry.name),
         time: fs.statSync(path.join(backupRoot, entry.name)).mtimeMs
       }))
       .sort((a, b) => b.time - a.time);
 
-    const excess = entries.slice(maxBackups);
-    excess.forEach((entry) => {
-      fs.rmSync(entry.path, { recursive: true, force: true });
-      console.log(`🧹 Removed old backup ${entry.path}`);
-    });
+    if (entries.length > retention) {
+      console.warn("⚠️  Older backups were retained; automatic recursive pruning is disabled for filesystem race safety.");
+    }
   } catch (err) {
     console.error("⚠️  Failed to prune old backups:", err.message);
   }
 };
 
-const startAutomaticBackups = (intervalMinutes = Number(process.env.AUTO_BACKUP_INTERVAL_MINUTES || 15), maxBackups = Number(process.env.AUTO_BACKUP_RETENTION || 5)) => {
-  if (!canRunBackups()) {
-    console.warn("⚠️  Automatic backups are disabled because mongodump is not installed or AUTO_BACKUP_S3_BUCKET is not configured.");
-    return null;
-  }
-
-  if (backupTimer) {
-    clearInterval(backupTimer);
-  }
-
-  const intervalMs = Math.max(1, Number(intervalMinutes)) * 60 * 1000;
-  backupTimer = setInterval(() => {
-    runDatabaseBackup({ label: "auto" });
-    pruneOldBackups(defaultBackupRoot, maxBackups);
-  }, intervalMs);
-
-  backupTimer.unref();
-  console.log(`🔁 Automatic backups enabled every ${intervalMinutes} minutes`);
-  return backupTimer;
-};
-
-const stopAutomaticBackups = () => {
-  if (backupTimer) {
-    clearInterval(backupTimer);
-    backupTimer = null;
-  }
-};
-
 module.exports = {
   runDatabaseBackup,
-  startAutomaticBackups,
-  stopAutomaticBackups,
   pruneOldBackups,
   ensureBackupRoot,
-  defaultBackupRoot
-  ,isMongodumpAvailable,
+  defaultBackupRoot,
+  isMongodumpAvailable,
   canRunBackups
 };

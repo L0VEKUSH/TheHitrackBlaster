@@ -229,6 +229,7 @@ const matchSchema = new mongoose.Schema({
     //   marginValue: 6,
     //   method: "normal" | "super-over" | "DLS",
     //   decidedAt: Date
+    // Super Over finals may retain the prior value in regulationResultData.
     // }
   },
   tossWinner:     { type: String, default: "" },
@@ -271,6 +272,12 @@ const matchSchema = new mongoose.Schema({
   teamBPlayingXI: { type: playingXIConfigSchema, default: null },
 
   tournament:     { type: mongoose.Schema.Types.ObjectId, ref: "Tournament" },
+  creationOperationId: { type: String, select: false },
+  creationRequestHash: { type: String, select: false },
+  lastTournamentAssignmentOperationId: { type: String, select: false },
+  lastTournamentAssignmentRequestHash: { type: String, select: false },
+  lastTournamentAssignmentSourceId: { type: mongoose.Schema.Types.ObjectId, ref: "Tournament", default: null, select: false },
+  lastTournamentAssignmentDestinationId: { type: mongoose.Schema.Types.ObjectId, ref: "Tournament", default: null, select: false },
   videoUrl:       { type: String, default: "" },
   isFeatured:     { type: Boolean, default: false }
   ,
@@ -330,5 +337,7 @@ matchSchema.virtual("teamScores").get(function () {
 
 matchSchema.set("toJSON", { virtuals: true });
 matchSchema.index({ status: 1, matchDate: -1 });
+matchSchema.index({ tournament: 1, status: 1 });
+matchSchema.index({ creationOperationId: 1 }, { unique: true, sparse: true });
 
 module.exports = mongoose.model("Match", matchSchema);

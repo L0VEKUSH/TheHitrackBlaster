@@ -1,9 +1,12 @@
 // client/src/components/MatchAIWidgets.jsx
 import { useState, useEffect } from "react";
+import { Link } from "react-router-dom";
 import { matchAPI, pollAPI } from "../services/api";
 import { motion, AnimatePresence } from "framer-motion";
+import { useAuth } from "../context/AuthContext";
 
 export default function MatchAIWidgets({ matchId }) {
+  const { user } = useAuth();
   const [predictions, setPredictions] = useState(null);
   const [polls, setPolls] = useState([]);
   const [voted, setVoted] = useState(new Set());
@@ -64,7 +67,7 @@ export default function MatchAIWidgets({ matchId }) {
       {predictions && (
         <motion.div
           initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}
-          className="bg-gray-900/80 backdrop-blur-xl border border-white/5 rounded-3xl p-6 shadow-2xl overflow-hidden relative"
+          className="bg-[#10243b] border border-[#29415b] rounded-2xl p-6 overflow-hidden relative"
         >
           <div className="absolute top-0 right-0 p-4 opacity-10">
             <span className="text-6xl">🔮</span>
@@ -82,7 +85,7 @@ export default function MatchAIWidgets({ matchId }) {
                 <motion.div
                   initial={{ width: "50%" }}
                   animate={{ width: `${Math.max(1, Math.min(99, Number(predictions.winProbability.battingTeam) || 50))}%` }}
-                  className="bg-gradient-to-r from-brand-600 to-brand-400 h-full shadow-[0_0_20px_rgba(var(--brand-primary),0.5)]"
+                  className="bg-brand-500 h-full"
                 />
                 <div className="flex-1 bg-gray-700" />
               </div>
@@ -100,7 +103,7 @@ export default function MatchAIWidgets({ matchId }) {
                 <p className="text-sm text-gray-300 leading-relaxed italic">{"\"" + predictions.commentary + "\""}</p>
               </div>
               {predictions.momentum && (
-                <div className="rounded-2xl bg-gray-900/60 p-3 text-right">
+                <div className="rounded-xl bg-[#0b1d32] p-3 text-right">
                   <div className="text-[10px] uppercase tracking-widest text-gray-400">Momentum</div>
                   <div className="text-sm font-black text-white">{predictions.momentum.momentum}</div>
                   <div className="text-xs text-gray-400">{predictions.momentum.trend}</div>
@@ -135,7 +138,7 @@ export default function MatchAIWidgets({ matchId }) {
               key={poll._id}
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
-              className="bg-gray-900 border border-brand-500/20 rounded-3xl p-6 shadow-xl"
+              className="bg-[#10243b] border border-[#29415b] rounded-2xl p-6"
             >
               <div className="flex items-center justify-between gap-3 mb-4">
                 <div>
@@ -154,8 +157,8 @@ export default function MatchAIWidgets({ matchId }) {
                     <button
                       key={opt._id}
                       onClick={() => handleVote(poll._id, opt._id)}
-                      disabled={isVoted}
-                      className="relative w-full text-left bg-gray-800/50 hover:bg-gray-800 rounded-2xl p-4 transition-all group overflow-hidden border border-white/5"
+                      disabled={isVoted || !user}
+                      className="relative w-full text-left bg-[#18304a] hover:bg-[#1d3a58] rounded-xl p-4 transition-colors group overflow-hidden border border-[#29415b]"
                     >
                       {isVoted && (
                         <motion.div
@@ -171,6 +174,14 @@ export default function MatchAIWidgets({ matchId }) {
                   );
                 })}
               </div>
+              {!user && (
+                <p className="mt-3 text-center text-xs text-gray-400">
+                  <Link to="/login" className="font-bold text-brand-400 hover:text-brand-300">
+                    Sign in
+                  </Link>{" "}
+                  to vote in this poll.
+                </p>
+              )}
               <div className="mt-4 text-[10px] font-bold text-gray-500 uppercase text-center tracking-widest">
                 {poll.totalVotes} People Voted
               </div>
@@ -182,7 +193,7 @@ export default function MatchAIWidgets({ matchId }) {
       {leaderboard.length > 0 && (
         <motion.div
           initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}
-          className="bg-gray-900/80 backdrop-blur-xl border border-white/5 rounded-3xl p-6 shadow-2xl overflow-hidden relative mt-6"
+          className="bg-[#10243b] border border-[#29415b] rounded-2xl p-6 overflow-hidden relative mt-6"
         >
           <div className="absolute top-0 right-0 p-4 opacity-10">
             <span className="text-6xl">🏆</span>

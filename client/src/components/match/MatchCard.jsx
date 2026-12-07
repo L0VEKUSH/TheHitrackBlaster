@@ -1,19 +1,20 @@
 // src/components/match/MatchCard.jsx
 import { Link } from "react-router-dom";
-import { StatusBadge, FormatBadge } from "../common/Spinner";
+import { FormatBadge } from "../common/Spinner";
 import dayjs from "dayjs";
 import { formatInningsScore, getTeamScore } from "../../utils/matchSelectors";
 
-export default function MatchCard({ match }) {
+export default function MatchCard({ match, variant = "default" }) {
   const teamAScore = getTeamScore(match, "teamA");
   const teamBScore = getTeamScore(match, "teamB");
+  const isNavy = variant === "navy";
 
   return (
     <Link to={`/matches/${match._id}`}
-      className="card card-hover group p-6 relative overflow-hidden"
+      className={`${isNavy ? "group relative overflow-hidden rounded-2xl border border-[#29415b] bg-[#10243b] p-5 transition-colors hover:border-brand-400/40 hover:bg-[#142b45] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400" : "card card-hover group p-6 relative overflow-hidden"}`}
     >
       {/* Dynamic Background Glow for Live Matches */}
-      {match.status === "live" && (
+      {match.status === "live" && !isNavy && (
         <div className="absolute -top-10 -right-10 w-32 h-32 bg-brand-500/10 blur-[50px] rounded-full group-hover:bg-brand-500/20 transition-colors" />
       )}
 
@@ -21,8 +22,8 @@ export default function MatchCard({ match }) {
       <div className="flex items-center justify-between mb-5">
         <div className="flex items-center gap-3">
           <FormatBadge format={match.format} series={match.series} tournament={match.tournament} />
-          {match.status === "live" && <span className="flex items-center gap-1.5 bg-red-500/10 text-red-500 text-[10px] font-black uppercase tracking-[0.2em] px-3 py-1 rounded-full border border-red-500/20">
-            <span className="w-1.5 h-1.5 bg-red-500 rounded-full animate-pulse" /> Live
+          {match.status === "live" && <span className={`flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.2em] px-3 py-1 rounded-full ${isNavy ? "border border-brand-400/30 bg-brand-500/15 text-brand-200" : "border border-red-500/20 bg-red-500/10 text-red-500"}`}>
+            <span className={`w-1.5 h-1.5 rounded-full animate-pulse ${isNavy ? "bg-brand-400" : "bg-red-500"}`} /> Live
           </span>}
         </div>
         <span className="text-gray-500 text-[10px] font-black uppercase tracking-widest">
@@ -76,7 +77,7 @@ export default function MatchCard({ match }) {
       {/* Result / Recent Footer */}
       <div className="mt-6 pt-5 border-t border-white/5">
         {match.status === "completed" ? (
-          <p className="text-[11px] text-brand-400 font-black uppercase tracking-widest">{match.result}</p>
+          <p className={`text-[11px] font-black uppercase tracking-widest ${isNavy ? "text-gray-300" : "text-brand-400"}`}>{match.result}</p>
         ) : match.status === "live" ? (
           <div className="flex items-center justify-between">
             <p className="text-[10px] font-bold text-gray-500 uppercase tracking-widest italic">
@@ -101,7 +102,7 @@ export default function MatchCard({ match }) {
             <p className="text-[10px] font-black text-gray-500 uppercase tracking-[0.2em]">
               {match.matchDate ? dayjs(match.matchDate).format("ddd, D MMM • h:mm A") : "Schedule TBD"}
             </p>
-            <span className="text-[10px] font-black text-brand-500 uppercase tracking-widest">Preview</span>
+            <span className={`text-[10px] font-black uppercase tracking-widest ${isNavy ? "text-blue-200" : "text-brand-500"}`}>Preview</span>
           </div>
         )}
       </div>

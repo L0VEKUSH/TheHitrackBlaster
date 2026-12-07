@@ -6,6 +6,8 @@ import { tournamentAPI, playerAPI, teamAPI } from "../services/api";
 import Spinner from "../components/common/Spinner";
 import { TabBar } from "../components/common/Spinner";
 import MatchCard from "../components/match/MatchCard";
+import { computeTournamentLeaders } from "../utils/tournamentLeaders.js";
+import { requestTournamentDetail, tournamentDetailViewState } from "../utils/tournamentDetailRequest.js";
 import dayjs from "dayjs";
 
 // ── Leaderboard category definitions ─────────────────────────────────────
@@ -51,167 +53,13 @@ function uniquePlayerIdsByName(players) {
 
 
 // ── Aggregate stats from match data ───────────────────────────────────────
-function computeTournamentLeaders(matches) {
-  const bat  = {};
-  const bowl = {};
-
-  const normalizeName = (value) => {
-    const name = String(value || "").trim();
-    return name === "" ? null : name;
-  };
-
-  const getBowlingTeam = (match, battingTeam) => {
-    if (!match || !battingTeam) return null;
-    if (match.teamA && match.teamB) {
-      return match.teamA === battingTeam ? match.teamB : match.teamA;
-    }
-    return null;
-  };
-
-  const finishBatEntry = (entry) => {
-    const strikeRate = entry.balls > 0 ? (entry.runs / entry.balls) * 100 : 0;
-    const average    = entry.outs > 0 ? (entry.runs / entry.outs) : entry.runs;
-    return {
-      ...entry,
-      strikeRate: parseFloat(strikeRate.toFixed(1)),
-      average: parseFloat(average.toFixed(2)),
-    };
-  };
-
-  matches.forEach((m) => {
-    [m.innings1, m.innings2].forEach((inn) => {
-      if (!inn) return;
-      const battingTeam = normalizeName(inn.battingTeam);
-
-      (Array.isArray(inn.batsmen) ? inn.batsmen : []).forEach((p) => {
-        const name = normalizeName(p?.nameSnapshot || p?.name);
-        if (!name) return;
-
-        const playerId = String(p?.playerId || p?._id || "").trim();
-        const key = playerId ? `id:${playerId}` : (battingTeam ? `${name}||${battingTeam}` : name);
-        const entry = bat[key] || {
-          key,
-          playerId,
-          name,
-          nameSnapshot: name,
-          team: battingTeam || undefined,
-          runs: 0,
-          balls: 0,
-          inns: 0,
-          outs: 0,
-          fours: 0,
-          sixes: 0,
-          hundreds: 0,
-          fifties: 0,
-          thirties: 0,
-          bestScore: 0,
-        };
-
-        const score = Number(p.runs) || 0;
-        entry.runs += score;
-        entry.balls += Number(p.balls) || 0;
-        entry.inns += 1;
-        if (p.isOut === true) entry.outs += 1;
-        entry.fours += Number(p.fours) || 0;
-        entry.sixes += Number(p.sixes) || 0;
-        if (score > entry.bestScore) entry.bestScore = score;
-        if (score >= 100) entry.hundreds += 1;
-        else if (score >= 50) entry.fifties += 1;
-        else if (score >= 30) entry.thirties += 1;
-
-        bat[key] = entry;
-      });
-
-      (Array.isArray(inn.bowlers) ? inn.bowlers : []).forEach((p) => {
-        const name = normalizeName(p?.nameSnapshot || p?.name);
-        if (!name) return;
-
-        const bowlingTeam = getBowlingTeam(m, battingTeam) || undefined;
-        const playerId = String(p?.playerId || p?._id || "").trim();
-        const key = playerId ? `id:${playerId}` : (bowlingTeam ? `${name}||${bowlingTeam}` : name);
-        const entry = bowl[key] || {
-          key,
-          playerId,
-          name,
-          nameSnapshot: name,
-          team: bowlingTeam,
-          wickets: 0,
-          runs: 0,
-          balls: 0,
-          fiveWickets: 0,
-          threeWickets: 0,
-          bestFigures: { wickets: 0, runs: 999 },
-        };
-
-
-        const wickets = Number(p.wickets) || 0;
-        const runs = Number(p.runs) || 0;
-        const balls = Number(p.balls) || 0;
-
-        entry.wickets += wickets;
-        entry.runs += runs;
-        entry.balls += balls;
-        if (wickets >= 5) entry.fiveWickets += 1;
-        if (wickets >= 3) entry.threeWickets += 1;
-        if (wickets > entry.bestFigures.wickets || (wickets === entry.bestFigures.wickets && runs < entry.bestFigures.runs)) {
-          entry.bestFigures = { wickets, runs };
-        }
-
-
-        bowl[key] = entry;
-      });
-    });
-  });
-
-  const batsmen = Object.values(bat).map(finishBatEntry);
-  const bowlers = Object.values(bowl).map((p) => ({
-    ...p,
-    overs: p.balls > 0 ? parseFloat((p.balls / 6).toFixed(1)) : 0,
-    economy: p.balls > 0 ? parseFloat((p.runs / (p.balls / 6)).toFixed(2)) : null,
-    average: p.wickets > 0 ? parseFloat((p.runs / p.wickets).toFixed(2)) : null,
-  }));
-
-  // 5-wicket hauls
-  const mostFiveWickets = bowlers
-    .slice()
-    .filter((p) => (p.fiveWickets ?? 0) > 0)
-    .sort((a, b) => b.fiveWickets - a.fiveWickets || b.wickets - a.wickets);
-
-  // 3-wicket hauls (>= 3 wickets in an innings)
-  const mostThreeWickets = bowlers
-    .slice()
-    .filter((p) => (p.threeWickets ?? 0) > 0)
-    .sort((a, b) => b.threeWickets - a.threeWickets || b.wickets - a.wickets);
-
-
-  return {
-    mostRuns: batsmen.slice().sort((a, b) => b.runs - a.runs).slice(0, 10),
-    highestScore: batsmen.slice().sort((a, b) => b.bestScore - a.bestScore).slice(0, 10),
-    bestBattingAverage: batsmen.slice().filter((p) => p.inns > 0).sort((a, b) => b.average - a.average).slice(0, 10),
-    bestStrikeRate: batsmen.slice().filter((p) => p.balls >= 10).sort((a, b) => b.strikeRate - a.strikeRate).slice(0, 10),
-    mostHundreds: batsmen.slice().filter((p) => (p.hundreds || 0) > 0).sort((a, b) => b.hundreds - a.hundreds || b.runs - a.runs).slice(0, 10),
-    mostFifties: batsmen.slice().filter((p) => (p.fifties || 0) > 0).sort((a, b) => b.fifties - a.fifties || b.runs - a.runs).slice(0, 10),
-    mostThirties: batsmen.slice().filter((p) => (p.thirties || 0) > 0).sort((a, b) => b.thirties - a.thirties || b.runs - a.runs).slice(0, 10),
-    mostSixes: batsmen.slice().filter((p) => (p.sixes || 0) > 0).sort((a, b) => b.sixes - a.sixes || b.runs - a.runs).slice(0, 10),
-    mostFours: batsmen.slice().filter((p) => (p.fours || 0) > 0).sort((a, b) => b.fours - a.fours || b.runs - a.runs).slice(0, 10),
-    mostWickets: bowlers.slice().filter((p) => (p.wickets || 0) > 0).sort((a, b) => b.wickets - a.wickets).slice(0, 10),
-    bestEconomy: bowlers.slice().filter((p) => p.balls >= 6).sort((a, b) => (a.economy ?? 999) - (b.economy ?? 999)).slice(0, 10),
-    bestBowlingAverage: bowlers.slice().filter((p) => p.wickets > 0).sort((a, b) => a.average - b.average).slice(0, 10),
-    bestBowling: bowlers.slice().filter((p) => (p.bestFigures?.wickets || 0) > 0).sort((a, b) => b.bestFigures.wickets - a.bestFigures.wickets || a.bestFigures.runs - b.bestFigures.runs).slice(0, 10),
-    // Show ALL qualifying 5W/3W hauls (not limited to top 3)
-    mostFiveWickets: mostFiveWickets.slice(0, 10),
-    mostThreeWickets: mostThreeWickets.slice(0, 10),
-  };
-
-}
-
-// ── Main Component ────────────────────────────────────────────────────────
 export default function TournamentDetailPage() {
   const { id } = useParams();
   const { isAdmin } = useAuth();
-  const [tournament, setTournament] = useState(null);
-  const [loading,    setLoading]    = useState(true);
+  const [detailState, setDetailState] = useState({ id: null, kind: "loading", tournament: null });
+  const [detailRetry, setDetailRetry] = useState(0);
   const [tab,        setTab]        = useState("matches");
+  const { loading, tournament, error: detailError } = tournamentDetailViewState(id, detailState);
 
   // Make sure non-admin users cannot stay on the hidden points tab
   useEffect(() => {
@@ -226,10 +74,16 @@ export default function TournamentDetailPage() {
   const [teamsMap,   setTeamsMap]   = useState({});   // name → _id
 
   useEffect(() => {
-    tournamentAPI.getById(id)
-      .then(({ data }) => setTournament(data.tournament))
-      .finally(() => setLoading(false));
-  }, [id]);
+    let active = true;
+    setDetailState({ id, kind: "loading", tournament: null });
+
+    requestTournamentDetail(tournamentAPI.getById, id).then((result) => {
+      if (!active) return;
+      setDetailState({ id, ...result });
+    });
+
+    return () => { active = false; };
+  }, [id, detailRetry]);
 
   const matches   = tournament?.matches || [];
   const live      = matches.filter(m => m.status === "live");
@@ -272,7 +126,34 @@ export default function TournamentDetailPage() {
   const activeList = leaders[leaderCat] || [];
 
   if (loading) return <Spinner size="lg" />;
-  if (!tournament) return <div className="text-center py-16 text-gray-400">Tournament not found</div>;
+  if (detailError || !tournament) {
+    const isMissing = detailError === "not-found";
+    const isStale = detailError === "stale-standings";
+    const heading = isMissing
+      ? "Tournament not found"
+      : isStale
+        ? "Standings temporarily unavailable"
+        : "Unable to load tournament";
+    const message = isMissing
+      ? "This tournament could not be found."
+      : isStale
+        ? "The tournament exists, but its standings could not be refreshed. No standings are being shown as current. Try again to retry recovery."
+        : "The tournament details could not be loaded. Check your connection and try again.";
+
+    return (
+      <div className="max-w-xl mx-auto px-4 py-16 text-center" role="alert" aria-live="polite">
+        <h1 className="text-xl font-bold text-white">{heading}</h1>
+        <p className="mt-3 text-sm text-gray-400">{message}</p>
+        <button
+          type="button"
+          onClick={() => setDetailRetry((attempt) => attempt + 1)}
+          className="mt-6 rounded-xl bg-brand-500 px-5 py-3 text-sm font-bold text-white hover:bg-brand-400"
+        >
+          Try again
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-4xl mx-auto px-4 py-6">

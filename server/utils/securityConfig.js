@@ -14,8 +14,7 @@ const isPlaceholderSecret = (value) => {
 const validateProductionSecrets = (environment = {}) => {
   const rules = [
     { name: "JWT_SECRET", required: true, minLength: 32 },
-    { name: "SETUP_SECRET", required: false, minLength: 24 },
-    { name: "ABOUT_ME_SECRET", required: false, minLength: 16 }
+    { name: "SETUP_SECRET", required: false, minLength: 24 }
   ];
   const errors = [];
   const configured = [];
