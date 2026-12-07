@@ -3,6 +3,7 @@
 const { describe, test, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const express = require("express");
+const helmet = require("helmet");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -495,5 +496,55 @@ describe("uploadRoutes: S3 and local upload handling (BUG-HT-03)", () => {
       `uploads/${filename}`,
       "uploads/default.png",
     ]);
+  });
+
+  test("upload delivery allows cross-origin image loading while Helmet keeps same-origin on API routes", async () => {
+    const s3ObjectBytes = Buffer.from("s3-image-bytes");
+    const router = makeS3Router({
+      uploadDir: tmpDir,
+      getObject: async ({ Key }) => {
+        if (Key === "uploads/1700000000000-111111111.png") {
+          return {
+            ContentLength: s3ObjectBytes.length,
+            Body: Readable.from(s3ObjectBytes),
+          };
+        }
+        const error = new Error("missing object");
+        error.name = "NoSuchKey";
+        error.$metadata = { httpStatusCode: 404 };
+        throw error;
+      },
+    });
+    fs.writeFileSync(path.join(tmpDir, "local-team.png"), Buffer.from("local-png"));
+
+    const app = express();
+    app.use(helmet());
+    app.use("/api/upload", router);
+    mountUploadDelivery(app, router, tmpDir);
+    app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
+    server = http.createServer(app);
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const base = `http://127.0.0.1:${server.address().port}`;
+
+    const s3Res = await getImage(`${base}/uploads/1700000000000-111111111.png`);
+    assert.equal(s3Res.statusCode, 200);
+    assert.equal(s3Res.headers["cross-origin-resource-policy"], "cross-origin");
+    assert.equal(s3Res.headers["x-content-type-options"], "nosniff");
+    assert.equal(s3Res.headers["x-frame-options"], "SAMEORIGIN");
+
+    const localRes = await getImage(`${base}/uploads/local-team.png`);
+    assert.equal(localRes.statusCode, 200);
+    assert.equal(localRes.headers["cross-origin-resource-policy"], "cross-origin");
+
+    const missingRes = await getImage(`${base}/uploads/does-not-exist.png`);
+    assert.equal(missingRes.statusCode, 404);
+    assert.equal(missingRes.headers["cross-origin-resource-policy"], "cross-origin");
+
+    const apiRes = await getImage(`${base}/api/health`);
+    assert.equal(apiRes.statusCode, 200);
+    assert.equal(apiRes.headers["cross-origin-resource-policy"], "same-origin");
+    assert.equal(apiRes.headers["x-content-type-options"], "nosniff");
+    assert.equal(apiRes.headers["x-frame-options"], "SAMEORIGIN");
+    assert.ok(apiRes.headers["content-security-policy"]);
   });
 });

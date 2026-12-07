@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import api from "../services/api";
+import { getImageUrl, handleImageError } from "../utils/imageUtils";
 import { FiTwitter, FiLinkedin, FiInstagram, FiMail, FiUsers } from "react-icons/fi";
 
 const ManagementPage = () => {
@@ -42,6 +43,7 @@ const ManagementPage = () => {
           <div className="absolute inset-0 bg-gradient-to-b from-brand-600/20 via-gray-950/80 to-gray-950 z-10" />
           <img 
             src="https://images.unsplash.com/photo-1522071820081-009f0129c71c?q=80&w=2070&auto=format&fit=crop" 
+            onError={(event) => handleImageError(event, { hideOnFallback: true })}
             className="w-full h-full object-cover opacity-20 grayscale" 
             alt="Team Workspace" 
           />
@@ -100,7 +102,8 @@ const ManagementPage = () => {
                   <div className="absolute inset-0">
                     {member.image ? (
                       <img 
-                        src={member.image} 
+                        src={getImageUrl(member.image)}
+                        onError={handleImageError}
                         className="w-full h-full object-cover transition-transform duration-1000 group-hover:scale-110 grayscale group-hover:grayscale-0"
                         alt={member.name}
                       />

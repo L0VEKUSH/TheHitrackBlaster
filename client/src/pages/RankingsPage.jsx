@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { playerAPI } from "../services/api";
 import Spinner from "../components/common/Spinner";
 import { PageHeader } from "../components/common/Spinner";
+import { getImageUrl, handleImageError } from "../utils/imageUtils";
 
 const FORMATS = [
   { value: "T20", label: "T20" },
@@ -58,12 +59,12 @@ export default function RankingsPage() {
                     <td className="py-3 px-4">
                       {p._id ? (
                         <Link to={`/players/${p._id}`} className="flex items-center gap-2 group">
-                          {p.photo ? <img src={p.photo} alt={p.name} className="w-8 h-8 rounded-full object-cover" /> : <div className="w-8 h-8 rounded-full bg-gray-700 flex items-center justify-center text-sm">🧑</div>}
+                          {p.photo ? <img src={getImageUrl(p.photo)} alt={p.name} onError={handleImageError} className="w-8 h-8 rounded-full object-cover" /> : <div className="w-8 h-8 rounded-full bg-gray-700 flex items-center justify-center text-sm">🧑</div>}
                           <span className="text-white font-semibold group-hover:text-brand-400 transition-colors">{p.name}</span>
                         </Link>
                       ) : (
                         <div className="flex items-center gap-2">
-                          {p.photo ? <img src={p.photo} alt={p.name} className="w-8 h-8 rounded-full object-cover" /> : <div className="w-8 h-8 rounded-full bg-gray-700 flex items-center justify-center text-sm">🧑</div>}
+                          {p.photo ? <img src={getImageUrl(p.photo)} alt={p.name} onError={handleImageError} className="w-8 h-8 rounded-full object-cover" /> : <div className="w-8 h-8 rounded-full bg-gray-700 flex items-center justify-center text-sm">🧑</div>}
                           <span className="text-white font-semibold">{p.name}</span>
                         </div>
                       )}

@@ -1,19 +1,20 @@
 // src/utils/imageUtils.js
 
-// Returns an absolute URL for images served from the Express backend.
-// Accepts either:
-// - absolute http(s) URLs
-// - backend-relative paths like "/uploads/xyz.png"
-// - raw filenames like "xyz.png" (converted to "/uploads/xyz.png")
-// - null/undefined (returns a safe default placeholder)
+// Returns an absolute URL for images served from the Express backend,
+// or the frontend-hosted placeholder (/default.png) when missing/invalid.
 
 const BACKEND_UPLOAD_PREFIX = "/uploads/";
 
+const getFrontendOrigin = () => (
+  typeof window !== "undefined" && typeof window.location?.origin === "string"
+    ? window.location.origin
+    : ""
+);
+
 const getPublicOrigin = () => {
-  // If VITE_API_URL is configured, use its origin; otherwise fallback to current origin.
   const rawApiUrl = import.meta.env?.VITE_API_URL;
   if (typeof rawApiUrl !== "string" || rawApiUrl.trim() === "") {
-    return window.location.origin;
+    return getFrontendOrigin();
   }
 
   try {
@@ -21,14 +22,11 @@ const getPublicOrigin = () => {
     const u = new URL(normalized);
     return u.origin;
   } catch {
-    return window.location.origin;
+    return getFrontendOrigin();
   }
 };
 
-const DEFAULT_PLACEHOLDER = () => {
-  // If backend serves /uploads/default.png
-  return `${getPublicOrigin()}${BACKEND_UPLOAD_PREFIX}default.png`;
-};
+export const DEFAULT_PLACEHOLDER = () => `${getFrontendOrigin()}/default.png`;
 
 const classifyLegacyS3Url = (value) => {
   const looksLikeS3Url = /^https?:\/\/[^/?#]*s3(?:[.-][^/?#]+)?\.amazonaws\.com(?=[:/?#]|$)/i.test(value);
@@ -57,24 +55,30 @@ const classifyLegacyS3Url = (value) => {
 };
 
 export function getImageUrl(input) {
-  if (!input) return DEFAULT_PLACEHOLDER();
-
-  if (typeof input !== "string") {
-    // Avoid crashing if an object is passed.
-    return DEFAULT_PLACEHOLDER();
-  }
+  if (!input || typeof input !== "string") return DEFAULT_PLACEHOLDER();
 
   const s = input.trim();
   if (!s) return DEFAULT_PLACEHOLDER();
 
-  // Absolute URL
+  // Absolute HTTP(S) URL
   if (/^https?:\/\//i.test(s)) {
     const legacyS3 = classifyLegacyS3Url(s);
     if (legacyS3.isS3) {
       if (!legacyS3.valid) return DEFAULT_PLACEHOLDER();
       return `${getPublicOrigin()}${BACKEND_UPLOAD_PREFIX}${legacyS3.filename}`;
     }
-    return s;
+    try {
+      const parsed = new URL(s);
+      if (!parsed.hostname) return DEFAULT_PLACEHOLDER();
+      return s;
+    } catch {
+      return DEFAULT_PLACEHOLDER();
+    }
+  }
+
+  // Reject non-HTTP schemes (e.g. javascript:, data:, vbscript:)
+  if (/^[a-z][a-z0-9+.-]*:/i.test(s)) {
+    return DEFAULT_PLACEHOLDER();
   }
 
   // Backend relative path: /uploads/...
@@ -82,20 +86,35 @@ export function getImageUrl(input) {
     return `${getPublicOrigin()}${s}`;
   }
 
-  // Backend relative path without leading slash
-  if (!s.startsWith("/") && s.includes("/uploads/")) {
-    return `${getPublicOrigin()}/${s}`.replace(/\/+/, "/");
+  // Backend relative path without leading slash: uploads/...
+  if (s.startsWith("uploads/")) {
+    return `${getPublicOrigin()}/${s}`;
   }
 
-  // Raw filename
+  // Raw filename (e.g. "player.png")
   if (!s.includes("/")) {
     return `${getPublicOrigin()}${BACKEND_UPLOAD_PREFIX}${s}`;
   }
 
-  // Any other relative path: best-effort return as-is
-  if (s.startsWith("/")) return `${getPublicOrigin()}${s}`;
+  // Frontend static public path (e.g. "/default.png", "/images/author.svg")
+  if (s.startsWith("/")) {
+    return `${getFrontendOrigin()}${s}`;
+  }
 
-  // Last resort: placeholder
   return DEFAULT_PLACEHOLDER();
+}
+
+export function handleImageError(event, { hideOnFallback = false } = {}) {
+  const img = event?.currentTarget;
+  if (!img) return;
+  img.onerror = null;
+
+  const placeholder = DEFAULT_PLACEHOLDER();
+  const currentAttr = typeof img.getAttribute === "function" ? img.getAttribute("src") : "";
+  if (hideOnFallback || img.src === placeholder || currentAttr === "/default.png") {
+    img.hidden = true;
+    return;
+  }
+  img.src = placeholder;
 }
 

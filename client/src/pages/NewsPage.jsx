@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { newsAPI } from "../services/api";
 import Spinner from "../components/common/Spinner";
 import { EmptyState, PageHeader } from "../components/common/Spinner";
+import { getImageUrl, handleImageError } from "../utils/imageUtils";
 import dayjs from "dayjs";
 import { GiCricketBat } from "react-icons/gi";
 import relativeTime from "dayjs/plugin/relativeTime";
@@ -49,7 +50,7 @@ export default function NewsPage() {
             {featured && (
               <Link to={`/news/${featured._id}`} className="block relative group overflow-hidden rounded-[2rem] shadow-2xl">
                 <div className="absolute inset-0 bg-gradient-to-t from-gray-950 via-gray-950/40 to-transparent z-10" />
-                <img src={featured.image} className="w-full h-[500px] object-cover group-hover:scale-105 transition-transform duration-700" alt="Hero" />
+                <img src={getImageUrl(featured.image)} onError={handleImageError} className="w-full h-[500px] object-cover group-hover:scale-105 transition-transform duration-700" alt="Hero" />
                 <div className="absolute bottom-0 left-0 p-8 z-20 space-y-4">
                   <span className="bg-brand-500 text-white text-[10px] font-black uppercase tracking-widest px-4 py-1.5 rounded-full shadow-glow-orange">Featured Story</span>
                   <h1 className="text-4xl md:text-5xl font-black text-white leading-none tracking-tighter drop-shadow-2xl">{featured.title}</h1>
@@ -79,7 +80,8 @@ export default function NewsPage() {
                         className="card card-hover group overflow-hidden flex flex-col"
                       >
                         <div className="h-56 overflow-hidden relative">
-                          <img src={n.image} alt={n.title}
+                          <img src={getImageUrl(n.image)} alt={n.title}
+                            onError={handleImageError}
                             className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500"/>
                           <div className="absolute top-4 left-4 bg-gray-950/80 backdrop-blur-md px-3 py-1 rounded-full border border-white/10">
                             <span className="text-[9px] font-black text-brand-400 uppercase tracking-widest">{n.category}</span>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { pollAPI } from "../services/api";
 import Spinner from "../components/common/Spinner";
+import { getImageUrl, handleImageError } from "../utils/imageUtils";
 import { motion } from "framer-motion";
 
 export default function PollRankings() {
@@ -62,7 +63,7 @@ export default function PollRankings() {
               
               <div className="w-12 h-12 rounded-full overflow-hidden bg-gray-800 border-2 border-white/10 shrink-0">
                 {u.avatar ? (
-                  <img src={u.avatar} alt={u.name} className="w-full h-full object-cover" />
+                  <img src={getImageUrl(u.avatar)} alt={u.name} onError={handleImageError} className="w-full h-full object-cover" />
                 ) : (
                   <div className="w-full h-full flex items-center justify-center text-lg font-black text-gray-400">
                     {u.name.charAt(0).toUpperCase()}

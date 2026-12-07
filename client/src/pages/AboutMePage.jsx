@@ -7,6 +7,7 @@ import {
 } from "react-icons/fa";
 import { GiCricketBat } from "react-icons/gi";
 import { aboutMeAPI } from "../services/api";
+import { getImageUrl, handleImageError } from "../utils/imageUtils";
 
 function AboutMeFeatureCard({ item }) {
   const [showStory, setShowStory] = useState(false);
@@ -209,7 +210,8 @@ function AboutMeFeatureCard({ item }) {
                           }`}
                         alt="Comic Panel"
                         onError={(e) => {
-                          e.target.src = "https://images.unsplash.com/photo-1578632292335-df3abbb0d586?q=80&w=1974&auto=format&fit=crop";
+                          e.currentTarget.onerror = null;
+                          e.currentTarget.src = "https://images.unsplash.com/photo-1578632292335-df3abbb0d586?q=80&w=1974&auto=format&fit=crop";
                         }}
                       />
                       <div className="absolute inset-0 bg-gradient-to-t from-black via-transparent to-transparent" />
@@ -429,7 +431,7 @@ export default function AboutMePage() {
           >
             <div className="w-full h-full bg-gray-900 rounded-[2.3rem] flex items-center justify-center overflow-hidden">
               {pageData.photo ? (
-                <img src={pageData.photo} alt="Profile" className="w-full h-full object-cover" />
+                <img src={getImageUrl(pageData.photo)} alt="Profile" onError={handleImageError} className="w-full h-full object-cover" />
               ) : (
                 <span className="text-5xl font-black text-brand-500">L</span>
               )}

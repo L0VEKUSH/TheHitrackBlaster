@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { getImageUrl } from "./imageUtils.js";
+import { DEFAULT_PLACEHOLDER, getImageUrl, handleImageError } from "./imageUtils.js";
 
 const withBrowserOrigin = async (origin, run) => {
   const previousWindow = globalThis.window;
@@ -42,14 +42,46 @@ test("rejects S3 URLs outside the supported uploads key format", async () => {
     ];
 
     invalidUrls.forEach((url) => {
-      assert.equal(getImageUrl(url), "https://api.example.test/uploads/default.png");
+      assert.equal(getImageUrl(url), "https://api.example.test/default.png");
     });
   });
 });
 
-test("preserves newly generated backend upload URLs", async () => {
+test("preserves newly generated backend upload URLs without duplicate prefixes", async () => {
   await withBrowserOrigin("https://frontend.example.test", () => {
     const backendUrl = "https://api.example.test/uploads/1700000000000-123456789.webp";
     assert.equal(getImageUrl(backendUrl), backendUrl);
+    assert.equal(getImageUrl("/uploads/player-1.png"), "https://frontend.example.test/uploads/player-1.png");
+    assert.equal(getImageUrl("uploads/player-2.png"), "https://frontend.example.test/uploads/player-2.png");
+  });
+});
+
+test("resolves missing, malformed, and unsafe values to the frontend-hosted placeholder", async () => {
+  await withBrowserOrigin("https://frontend.example.test", () => {
+    assert.equal(DEFAULT_PLACEHOLDER(), "https://frontend.example.test/default.png");
+    for (const value of [null, undefined, "", "   ", "javascript:alert(1)", "https://"]) {
+      assert.equal(getImageUrl(value), "https://frontend.example.test/default.png");
+    }
+    assert.equal(getImageUrl("/images/author.svg"), "https://frontend.example.test/images/author.svg");
+  });
+});
+
+test("handleImageError prevents fallback loops and hides when placeholder fails", async () => {
+  await withBrowserOrigin("https://frontend.example.test", () => {
+    const img = {
+      src: "https://api.example.test/uploads/missing.png",
+      hidden: false,
+      onerror: () => {},
+      getAttribute: () => img.src,
+    };
+
+    handleImageError({ currentTarget: img });
+    assert.equal(img.onerror, null);
+    assert.equal(img.src, "https://frontend.example.test/default.png");
+    assert.equal(img.hidden, false);
+
+    // Calling again on placeholder hides image instead of re-requesting placeholder
+    handleImageError({ currentTarget: img });
+    assert.equal(img.hidden, true);
   });
 });

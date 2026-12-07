@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { matchAPI, pollAPI } from "../services/api";
 import { motion, AnimatePresence } from "framer-motion";
 import { useAuth } from "../context/AuthContext";
+import { getImageUrl, handleImageError } from "../utils/imageUtils";
 
 export default function MatchAIWidgets({ matchId }) {
   const { user } = useAuth();
@@ -204,7 +205,7 @@ export default function MatchAIWidgets({ matchId }) {
               <div key={user._id} className="flex items-center justify-between p-3 rounded-2xl bg-white/5 border border-white/5">
                 <div className="flex items-center gap-3">
                   <div className="w-8 h-8 rounded-full bg-gray-800 flex items-center justify-center text-xs font-black text-white shrink-0 overflow-hidden border border-white/10">
-                    {user.avatar ? <img src={user.avatar} alt="avatar" className="w-full h-full object-cover"/> : user.name.charAt(0).toUpperCase()}
+                    {user.avatar ? <img src={getImageUrl(user.avatar)} alt="avatar" onError={handleImageError} className="w-full h-full object-cover"/> : user.name.charAt(0).toUpperCase()}
                   </div>
                   <div className="text-xs font-bold text-gray-300 truncate max-w-[120px]">{user.name}</div>
                 </div>

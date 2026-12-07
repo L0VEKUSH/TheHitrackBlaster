@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { FormatBadge } from "../common/Spinner";
 import dayjs from "dayjs";
 import { formatInningsScore, getTeamScore } from "../../utils/matchSelectors";
+import { getImageUrl, handleImageError } from "../../utils/imageUtils";
 
 export default function MatchCard({ match, variant = "default" }) {
   const teamAScore = getTeamScore(match, "teamA");
@@ -38,7 +39,7 @@ export default function MatchCard({ match, variant = "default" }) {
           <div className="flex items-center gap-3">
             <div className="w-8 h-8 rounded-xl bg-white/5 flex items-center justify-center p-1 border border-white/5 transition-all group-hover/team:bg-white/10">
               {match.teamAFlag 
-                ? <img src={match.teamAFlag} alt="" className="w-full h-full object-contain rounded-lg shadow-sm"/>
+                ? <img src={getImageUrl(match.teamAFlag)} alt="" onError={(event) => handleImageError(event, { hideOnFallback: true })} className="w-full h-full object-contain rounded-lg shadow-sm"/>
                 : <span className="text-[10px] font-bold text-gray-500">{match.teamAShort?.[0]}</span>
               }
             </div>
@@ -58,7 +59,7 @@ export default function MatchCard({ match, variant = "default" }) {
           <div className="flex items-center gap-3">
             <div className="w-8 h-8 rounded-xl bg-white/5 flex items-center justify-center p-1 border border-white/5 transition-all group-hover/team:bg-white/10">
               {match.teamBFlag 
-                ? <img src={match.teamBFlag} alt="" className="w-full h-full object-contain rounded-lg shadow-sm"/>
+                ? <img src={getImageUrl(match.teamBFlag)} alt="" onError={(event) => handleImageError(event, { hideOnFallback: true })} className="w-full h-full object-contain rounded-lg shadow-sm"/>
                 : <span className="text-[10px] font-bold text-gray-500">{match.teamBShort?.[0]}</span>
               }
             </div>

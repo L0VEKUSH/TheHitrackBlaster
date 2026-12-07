@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { tournamentAPI } from "../services/api";
 import Spinner from "../components/common/Spinner";
 import { EmptyState, PageHeader } from "../components/common/Spinner";
+import { getImageUrl, handleImageError } from "../utils/imageUtils";
 import dayjs from "dayjs";
 
 export default function TournamentsPage() {
@@ -39,7 +40,7 @@ export default function TournamentsPage() {
               {tournaments.map(t => (
                 <Link key={t._id} to={`/tournaments/${t._id}`} className="card p-5 hover:border-brand-600 transition-colors">
                   <div className="flex items-center gap-3 mb-3">
-                    {t.logo ? <img src={t.logo} alt={t.name} className="w-10 h-10 object-contain"/> : <div className="text-3xl">🏆</div>}
+                    {t.logo ? <img src={getImageUrl(t.logo)} alt={t.name} onError={handleImageError} className="w-10 h-10 object-contain"/> : <div className="text-3xl">🏆</div>}
                     <div>
                       <h3 className="text-white font-bold text-sm">{t.name}</h3>
                       {t.shortName && <p className="text-gray-500 text-xs">{t.shortName}</p>}

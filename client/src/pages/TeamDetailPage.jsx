@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { teamAPI } from "../services/api";
 import Spinner from "../components/common/Spinner";
-import { getImageUrl } from "../utils/imageUtils";
+import { getImageUrl, handleImageError } from "../utils/imageUtils";
 
 export default function TeamDetailPage() {
   const { id } = useParams();
@@ -27,10 +27,7 @@ export default function TeamDetailPage() {
             ? <img
                 src={getImageUrl(team.flag || team.logo)}
                 alt={team.name}
-                onError={(e) => {
-                  e.currentTarget.onerror = null;
-                  e.currentTarget.src = getImageUrl(null);
-                }}
+                onError={handleImageError}
                 className="w-20 h-14 object-contain shrink-0"
               />
             : <div className="text-5xl shrink-0">🏳️</div>
@@ -103,10 +100,7 @@ export default function TeamDetailPage() {
                   ? <img
                       src={getImageUrl(p.photo)}
                       alt={p.name}
-                      onError={(e) => {
-                        e.currentTarget.onerror = null;
-                        e.currentTarget.src = getImageUrl(null);
-                      }}
+                      onError={handleImageError}
                       className="w-10 h-10 rounded-full object-cover shrink-0"
                     />
                   : <div className="w-10 h-10 rounded-full bg-brand-800 flex items-center justify-center text-lg shrink-0">🧑</div>

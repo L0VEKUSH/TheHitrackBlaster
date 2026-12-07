@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { newsAPI } from "../services/api";
 import Spinner from "../components/common/Spinner";
+import { getImageUrl, handleImageError } from "../utils/imageUtils";
 import dayjs from "dayjs";
 
 export default function NewsDetailPage() {
@@ -24,7 +25,7 @@ export default function NewsDetailPage() {
         <span className="text-gray-600">/</span>
         <span className="text-gray-400 capitalize">{news.category}</span>
       </div>
-      {news.image && <img src={news.image} alt={news.title} className="w-full h-64 object-cover rounded-xl mb-6"/>}
+      {news.image && <img src={getImageUrl(news.image)} alt={news.title} onError={handleImageError} className="w-full h-64 object-cover rounded-xl mb-6"/>}
       <div className="flex items-center gap-3 mb-4 flex-wrap">
         <span className="text-xs bg-brand-700 text-white px-2 py-0.5 rounded capitalize">{news.category}</span>
         {news.tags?.map(t => <span key={t} className="text-xs bg-gray-700 text-gray-300 px-2 py-0.5 rounded">#{t}</span>)}

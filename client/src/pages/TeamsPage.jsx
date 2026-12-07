@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { teamAPI } from "../services/api";
 import Spinner from "../components/common/Spinner";
 import { EmptyState, PageHeader } from "../components/common/Spinner";
+import { getImageUrl, handleImageError } from "../utils/imageUtils";
 
 const TYPES = ["All", "Teams", "domestic", "Tournament Teams"];
 
@@ -47,7 +48,8 @@ export default function TeamsPage() {
                 className="card p-4 hover:border-brand-600 transition-colors text-center"
               >
                 {t.flag || t.logo
-                  ? <img src={t.flag || t.logo} alt={t.name}
+                  ? <img src={getImageUrl(t.flag || t.logo)} alt={t.name}
+                    onError={handleImageError}
                     className="w-14 h-10 object-contain mx-auto mb-3" />
                   : <div className="text-4xl mb-3">🏳️</div>
                 }

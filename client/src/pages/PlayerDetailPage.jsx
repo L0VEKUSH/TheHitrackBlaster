@@ -4,7 +4,7 @@ import { useParams, Link } from "react-router-dom";
 import { playerAPI, teamAPI } from "../services/api";
 import Spinner from "../components/common/Spinner";
 import dayjs from "dayjs";
-import { getImageUrl } from "../utils/imageUtils";
+import { getImageUrl, handleImageError } from "../utils/imageUtils";
 
 export default function PlayerDetailPage() {
   const { id } = useParams();
@@ -91,10 +91,7 @@ export default function PlayerDetailPage() {
               ? <img
                   src={getImageUrl(player.photo)}
                   alt={player.name}
-                  onError={(e) => {
-                    e.currentTarget.onerror = null;
-                    e.currentTarget.src = getImageUrl(null);
-                  }}
+                  onError={handleImageError}
                   className="w-32 h-32 md:w-40 md:h-40 rounded-2xl object-cover border-2 border-brand-500/30 shadow-2xl transition-transform group-hover:scale-105"
                 />
               : <div className="w-32 h-32 md:w-40 md:h-40 rounded-2xl bg-brand-900/50 flex items-center justify-center text-6xl shadow-2xl">🧑</div>

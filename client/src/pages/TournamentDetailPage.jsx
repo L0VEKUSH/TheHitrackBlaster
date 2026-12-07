@@ -8,6 +8,7 @@ import { TabBar } from "../components/common/Spinner";
 import MatchCard from "../components/match/MatchCard";
 import { computeTournamentLeaders } from "../utils/tournamentLeaders.js";
 import { requestTournamentDetail, tournamentDetailViewState } from "../utils/tournamentDetailRequest.js";
+import { getImageUrl, handleImageError } from "../utils/imageUtils";
 import dayjs from "dayjs";
 
 // ── Leaderboard category definitions ─────────────────────────────────────
@@ -160,7 +161,7 @@ export default function TournamentDetailPage() {
       {/* ── Header ─────────────────────────────────────── */}
       <div className="card p-5 mb-6 flex items-center gap-4">
         {tournament.logo
-          ? <img src={tournament.logo} alt={tournament.name} className="w-14 h-14 object-contain shrink-0"/>
+          ? <img src={getImageUrl(tournament.logo)} alt={tournament.name} onError={handleImageError} className="w-14 h-14 object-contain shrink-0"/>
           : <div className="text-4xl shrink-0">🏆</div>
         }
         <div className="flex-1">

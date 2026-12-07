@@ -6,6 +6,7 @@ import { matchAPI, newsAPI, tournamentAPI } from "../services/api";
 import MatchCard from "../components/match/MatchCard";
 import Spinner, { EmptyState } from "../components/common/Spinner";
 import { formatInningsScore, getActiveInnings, getTeamScore } from "../utils/matchSelectors";
+import { getImageUrl, handleImageError } from "../utils/imageUtils";
 
 function SectionHeading({ eyebrow, title, to, linkText, icon: Icon }) {
   return (
@@ -45,7 +46,7 @@ function TeamScore({ name, shortName, image, score, align = "left" }) {
 
 function TeamImage({ image, name }) {
   if (image) {
-    return <img src={image} alt={`${name || "Team"} crest`} className="h-10 w-10 shrink-0 rounded-xl border border-white/10 bg-white/5 object-contain p-1.5" onError={(event) => { event.currentTarget.hidden = true; }} />;
+    return <img src={getImageUrl(image)} alt={`${name || "Team"} crest`} className="h-10 w-10 shrink-0 rounded-xl border border-white/10 bg-white/5 object-contain p-1.5" onError={(event) => handleImageError(event, { hideOnFallback: true })} />;
   }
   return (
     <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-xs font-black uppercase text-brand-300">
@@ -103,7 +104,7 @@ function MatchSpotlight({ match }) {
 function NewsSpotlight({ story }) {
   return (
     <Link to={`/news/${story._id}`} className="group relative flex min-h-[300px] overflow-hidden rounded-2xl border border-[#29415b] bg-[#10243b] p-6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 sm:min-h-[340px] sm:p-8">
-      {story.image && <img src={story.image} alt="" aria-hidden="true" onError={(event) => { event.currentTarget.hidden = true; }} className="absolute inset-0 h-full w-full object-cover opacity-40 transition duration-700 group-hover:scale-[1.03]" />}
+      {story.image && <img src={getImageUrl(story.image)} alt="" aria-hidden="true" onError={(event) => handleImageError(event, { hideOnFallback: true })} className="absolute inset-0 h-full w-full object-cover opacity-40 transition duration-700 group-hover:scale-[1.03]" />}
       <div className="absolute inset-0 bg-gradient-to-t from-[#07182d] via-[#07182d]/75 to-[#07182d]/10" />
       <div className="relative mt-auto max-w-lg">
         <span className="mb-4 inline-flex rounded-full bg-brand-500/15 px-3 py-1.5 text-[10px] font-black uppercase tracking-[0.2em] text-brand-300">Latest story</span>
@@ -248,7 +249,7 @@ export default function HomePage() {
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {tournaments.map((tournament) => (
                 <Link key={tournament._id} to={`/tournaments/${tournament._id}`} className="group flex min-w-0 items-center gap-4 rounded-xl border border-[#29415b] bg-[#10243b] p-4 transition hover:border-brand-400/30 hover:bg-[#142b45] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400">
-                  {tournament.logo ? <img src={tournament.logo} alt={`${tournament.name} logo`} onError={(event) => { event.currentTarget.hidden = true; }} className="h-12 w-12 shrink-0 rounded-xl border border-white/10 bg-white/5 object-contain p-2" /> : <span aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-brand-500/10 text-brand-300"><GiTrophy size={19} /></span>}
+                  {tournament.logo ? <img src={getImageUrl(tournament.logo)} alt={`${tournament.name} logo`} onError={(event) => handleImageError(event, { hideOnFallback: true })} className="h-12 w-12 shrink-0 rounded-xl border border-white/10 bg-white/5 object-contain p-2" /> : <span aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-brand-500/10 text-brand-300"><GiTrophy size={19} /></span>}
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-extrabold text-white group-hover:text-brand-300">{tournament.name}</span>
                     <span className="mt-1 block truncate text-xs text-gray-500">{[tournament.format, tournament.host].filter(Boolean).join(" · ") || "Tournament"}</span>
@@ -271,7 +272,7 @@ export default function HomePage() {
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               {news.slice(featuredNews ? 1 : 0, 5).map((story) => (
                 <Link key={story._id} to={`/news/${story._id}`} className="group overflow-hidden rounded-xl border border-[#29415b] bg-[#10243b] transition hover:border-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400">
-                  {story.image && <img src={story.image} alt="" onError={(event) => { event.currentTarget.hidden = true; }} className="h-36 w-full object-cover transition duration-500 group-hover:scale-[1.02]" />}
+                  {story.image && <img src={getImageUrl(story.image)} alt="" onError={(event) => handleImageError(event, { hideOnFallback: true })} className="h-36 w-full object-cover transition duration-500 group-hover:scale-[1.02]" />}
                   <span className="block p-4"><span className="line-clamp-2 font-bold leading-5 text-gray-100 group-hover:text-brand-300">{story.title}</span><span className="mt-3 inline-flex items-center gap-1 text-xs font-bold text-brand-300">Read story <FiArrowRight aria-hidden="true" /></span></span>
                 </Link>
               ))}

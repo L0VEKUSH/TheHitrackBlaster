@@ -13,6 +13,7 @@ import { DualCaptain } from "../features/captain/DualCaptain";
 import { useEventTrigger } from "../features/animations/useEventTrigger";
 import { QuickEmojiReactions } from "../features/social/QuickEmojiReactions";
 import MatchAIWidgets from "../components/MatchAIWidgets";
+import { getImageUrl, handleImageError } from "../utils/imageUtils";
 import { formatInningsScore, getActiveInnings, getTeamScore } from "../utils/matchSelectors";
 
 const getEmbedUrl = (url) => {
@@ -40,7 +41,7 @@ function TeamSummary({ name, shortName, flag, score, align = "left" }) {
 
 function TeamMark({ name, flag }) {
   return flag ? (
-    <img src={flag} alt={`${name || "Team"} crest`} onError={(event) => { event.currentTarget.hidden = true; }} className="h-11 w-11 shrink-0 rounded-2xl border border-white/10 bg-white/5 object-contain p-1.5 sm:h-12 sm:w-12" />
+    <img src={getImageUrl(flag)} alt={`${name || "Team"} crest`} onError={(event) => handleImageError(event, { hideOnFallback: true })} className="h-11 w-11 shrink-0 rounded-2xl border border-white/10 bg-white/5 object-contain p-1.5 sm:h-12 sm:w-12" />
   ) : (
     <span aria-hidden="true" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-brand-400/20 bg-brand-500/10 text-xs font-black uppercase text-brand-200 sm:h-12 sm:w-12">{(name || "T").trim().slice(0, 2)}</span>
   );

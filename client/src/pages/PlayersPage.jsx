@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { playerAPI } from "../services/api";
 import Spinner from "../components/common/Spinner";
 import { EmptyState, PageHeader } from "../components/common/Spinner";
-import { getImageUrl } from "../utils/imageUtils";
+import { getImageUrl, handleImageError } from "../utils/imageUtils";
 
 const ROLES = ["All","Batsman","Bowler","All-Rounder","Wicket-Keeper"];
 
@@ -58,10 +58,7 @@ export default function PlayersPage() {
                     ? <img
                         src={getImageUrl(p.photo)}
                         alt={p.name}
-                        onError={(e) => {
-                          e.currentTarget.onerror = null;
-                          e.currentTarget.src = getImageUrl(null);
-                        }}
+                        onError={handleImageError}
                         className="w-16 h-16 rounded-full object-cover mb-3 border-2 border-gray-700"
                       />
                     : <div className="w-16 h-16 rounded-full bg-brand-800 flex items-center justify-center mb-3 text-2xl">🧑</div>
