@@ -1817,4 +1817,87 @@ describe("liveScoringController without a database", { concurrency: false }, () 
       assert.equal(document.innings1.events.filter((event) => event.type === "BALL").length, 2);
     });
   });
+
+  test("global registered players from other teams or without a team can bat, bowl, and record match stats without altering Player.team", async () => {
+    const crossTeamBatterId = "507f1f77bcf86cd7994390a1";
+    const teamlessBatterId = "507f1f77bcf86cd7994390a2";
+    const crossTeamBowlerId = "507f1f77bcf86cd7994390a3";
+    const rosterPlayers = [
+      { _id: crossTeamBatterId, name: "Cross Team Batter", team: "Team Z" },
+      { _id: teamlessBatterId, name: "Teamless Batter", team: "" },
+      { _id: crossTeamBowlerId, name: "Cross Team Bowler", team: "Team A" },
+    ];
+    const { emptyInningsState } = require("../services/scoringEngine");
+    let document = makeLiveDocument({
+      innings1: { ...emptyInningsState("Team A", "Team B"), events: [], redoStack: [], eventHistoryInitialized: true, rulesVersion: 1 },
+      __v: 0,
+    }, async function save() {
+      this.__v += 1;
+      document = this;
+      return this;
+    });
+    const origPlayerFindById = Player.findById;
+    Player.findById = (playerId) => ({
+      select() { return this; },
+      lean: async () => rosterPlayers.find((p) => p._id === String(playerId)) || null,
+    });
+    try {
+      await withFindById(async () => document, async () => {
+        let res = responseRecorder();
+        await liveScoringController.addBatsman({
+          ...request({
+            headers: { "Idempotency-Key": "global-bat-1", "If-Match-Version": 0 },
+            body: { playerId: crossTeamBatterId, name: "Cross Team Batter" },
+          }),
+          params: { id: MATCH_ID, num: "1" },
+        }, res);
+        assert.equal(res.statusCode, 200);
+
+        res = responseRecorder();
+        await liveScoringController.addBatsman({
+          ...request({
+            headers: { "Idempotency-Key": "global-bat-2", "If-Match-Version": 1 },
+            body: { playerId: teamlessBatterId, name: "Teamless Batter" },
+          }),
+          params: { id: MATCH_ID, num: "1" },
+        }, res);
+        assert.equal(res.statusCode, 200);
+
+        res = responseRecorder();
+        await liveScoringController.addBowler({
+          ...request({
+            headers: { "Idempotency-Key": "global-bowl-1", "If-Match-Version": 2 },
+            body: { playerId: crossTeamBowlerId, name: "Cross Team Bowler" },
+          }),
+          params: { id: MATCH_ID, num: "1" },
+        }, res);
+        assert.equal(res.statusCode, 200);
+
+        res = responseRecorder();
+        await liveScoringController.updateScore(request({
+          headers: { "Idempotency-Key": "global-ball-1", "If-Match-Version": 3 },
+          body: {
+            inningsNum: 1,
+            batsmanRuns: 4,
+            extraRuns: 0,
+            batterName: "Cross Team Batter",
+            batterId: crossTeamBatterId,
+            nonStrikerName: "Teamless Batter",
+            nonStrikerId: teamlessBatterId,
+            bowlerName: "Cross Team Bowler",
+            bowlerId: crossTeamBowlerId,
+          },
+        }), res);
+        assert.equal(res.statusCode, 200);
+        assert.equal(res.body.match.innings1.runs, 4);
+        assert.ok(res.body.match.statistics.players.some((p) => String(p.playerId) === crossTeamBatterId && p.runs === 4));
+        assert.ok(res.body.match.statistics.players.some((p) => String(p.playerId) === crossTeamBowlerId && p.ballsBowled === 1));
+        assert.equal(rosterPlayers[0].team, "Team Z");
+        assert.equal(rosterPlayers[1].team, "");
+        assert.equal(rosterPlayers[2].team, "Team A");
+      });
+    } finally {
+      Player.findById = origPlayerFindById;
+    }
+  });
 });

@@ -131,6 +131,8 @@ export default function AdminLiveScoring() {
   const [fielderId,     setFielderId]     = useState("");
   const [newBatsmanId,  setNewBatsmanId]  = useState("");
   const [newBowlerId,   setNewBowlerId]   = useState("");
+  const [rosterSearch,  setRosterSearch]  = useState("");
+  const [rosterSearchResults, setRosterSearchResults] = useState(null);
   const mutationLockRef = useRef(false);
   const matchRef = useRef(match);
   const flashTimerRef = useRef(null);
@@ -467,6 +469,32 @@ export default function AdminLiveScoring() {
     teamAPlayingXIKey,
     teamBPlayingXIKey,
   ]);
+
+  useEffect(() => {
+    if (!showRoster) {
+      setRosterSearch("");
+      setRosterSearchResults(null);
+      return undefined;
+    }
+    const query = rosterSearch.trim();
+    if (!query) {
+      setRosterSearchResults(null);
+      return undefined;
+    }
+    let active = true;
+    const timer = setTimeout(async () => {
+      try {
+        const { data } = await playerAPI.getAll({ search: query, limit: 100 });
+        if (active) setRosterSearchResults(dedupeRoster(data?.players || []));
+      } catch {
+        if (active) setRosterSearchResults([]);
+      }
+    }, 250);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [showRoster, rosterSearch]);
 
   useEffect(() => {
     if (match) {
@@ -1499,10 +1527,20 @@ export default function AdminLiveScoring() {
             <h2 className="text-3xl font-black text-white mb-2 uppercase italic tracking-tighter">
               {showRoster === 'bat' ? 'Select Batsman' : 'Select Bowler'}
             </h2>
-            <p className="text-gray-500 text-xs font-bold uppercase tracking-widest mb-8">Choose from {showRoster === 'bat' ? currentBattingTeam : currentBowlingTeam} Roster</p>
+            <p className="text-gray-500 text-xs font-bold uppercase tracking-widest mb-4">Choose any registered or match player</p>
+            <input
+              type="text"
+              value={rosterSearch}
+              onChange={(e) => setRosterSearch(e.target.value)}
+              placeholder="Search any registered player across all teams..."
+              className="w-full mb-6 bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-brand-500"
+            />
             
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 max-h-[400px] overflow-y-auto pr-4 custom-scrollbar">
-              {(showRoster === 'bat' ? currentBattingRoster : currentBowlingRoster).map(p => {
+              {(rosterSearch.trim() && rosterSearchResults !== null
+                ? rosterSearchResults
+                : (showRoster === 'bat' ? currentBattingRoster : currentBowlingRoster)
+              ).map(p => {
                 const existingParticipant = (showRoster === 'bat' ? inn?.batsmen : inn?.bowlers)
                   ?.find((participant) => sameParticipant(participant, p));
                 const isSelected = showRoster === 'bat'
@@ -1518,13 +1556,16 @@ export default function AdminLiveScoring() {
                     </div>
                     <div className="text-center">
                        <div className="text-[10px] font-black text-white group-hover:text-white uppercase leading-tight">{p.name}</div>
-                       <div className="text-[8px] text-gray-500 font-bold uppercase tracking-tighter mt-1">{p.role}</div>
+                       <div className="text-[8px] text-gray-500 font-bold uppercase tracking-tighter mt-1">{[p.role, p.team].filter(Boolean).join(" · ")}</div>
                     </div>
                   </button>
                 );
               })}
-              { (showRoster === 'bat' ? currentBattingRoster : currentBowlingRoster).length === 0 && (
-                <div className="col-span-full py-10 text-center text-gray-600 text-xs font-bold italic uppercase">No players found in this team's roster.</div>
+              {(rosterSearch.trim() && rosterSearchResults !== null
+                ? rosterSearchResults
+                : (showRoster === 'bat' ? currentBattingRoster : currentBowlingRoster)
+              ).length === 0 && (
+                <div className="col-span-full py-10 text-center text-gray-600 text-xs font-bold italic uppercase">No matching players found.</div>
               )}
             </div>
           </div>

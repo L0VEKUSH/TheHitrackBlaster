@@ -329,4 +329,45 @@ describe("Playing XI legacy migration planning", { concurrency: false }, () => {
       Match.updateOne = originalUpdateOne;
     }
   });
+
+  test("allows selecting players from any team or without a team without modifying Player.team", async () => {
+    const teamlessId = "507f1f77bcf86cd799439006";
+    const thirdTeamId = "507f1f77bcf86cd799439007";
+    const globalPlayers = [
+      { _id: IDS.alexA, name: "Alex Stone", fullName: "Alex Stone", team: "Team A" },
+      { _id: IDS.cara, name: "Cara Moss", fullName: "Cara Moss", team: "Team B" },
+      { _id: teamlessId, name: "Free Agent", fullName: "Free Agent", team: "" },
+      { _id: thirdTeamId, name: "Guest Star", fullName: "Guest Star", team: "Team Z" },
+    ];
+    const match = makeMatch();
+    const origPlayerFind = Player.find;
+    const origMatchFindById = Match.findById;
+    Match.findById = () => match;
+    Player.find = () => ({ select() { return this; }, lean: async () => globalPlayers });
+    try {
+      const res = responseRecorder();
+      await matchController.updatePlayingXI(request({
+        teamAPlayingXI: { playingXI: [{ playerId: IDS.cara }, { playerId: teamlessId }] },
+        teamBPlayingXI: { playingXI: [{ playerId: IDS.alexA }, { playerId: thirdTeamId }] },
+      }), res);
+      assert.equal(res.statusCode, 200);
+      assert.deepEqual(match.teamAPlayingXI.playingXI.map((p) => p.playerId), [IDS.cara, teamlessId]);
+      assert.deepEqual(match.teamBPlayingXI.playingXI.map((p) => p.playerId), [IDS.alexA, thirdTeamId]);
+      assert.equal(globalPlayers[0].team, "Team A");
+      assert.equal(globalPlayers[1].team, "Team B");
+      assert.equal(globalPlayers[2].team, "");
+      assert.equal(globalPlayers[3].team, "Team Z");
+
+      const dupRes = responseRecorder();
+      await matchController.updatePlayingXI(request({
+        teamAPlayingXI: { playingXI: [{ playerId: IDS.alexA }, { playerId: IDS.cara }] },
+        teamBPlayingXI: { playingXI: [{ playerId: IDS.alexA }, { playerId: thirdTeamId }] },
+      }), dupRes);
+      assert.equal(dupRes.statusCode, 400);
+      assert.equal(dupRes.body.code, "PLAYER_ON_BOTH_TEAMS");
+    } finally {
+      Match.findById = origMatchFindById;
+      Player.find = origPlayerFind;
+    }
+  });
 });
