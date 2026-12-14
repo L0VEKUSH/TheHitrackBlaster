@@ -5,6 +5,7 @@ import {
   classifyMatchCreateOperationStatus,
   clearPendingMatchCreate,
   createSubmissionBlocked,
+  discardUnreservedMatchCreate,
   pendingMatchCreateStorageKey,
   persistPendingMatchCreate,
   readPendingMatchCreate,
@@ -101,8 +102,25 @@ test("status reconciliation distinguishes terminal results from failures and not
     status: 404,
     data: { code: "MATCH_OPERATION_NOT_FOUND", operation: { operationId, status: "not-found" } },
   }));
-  assert.equal(missing.kind, "unresolved");
+  assert.equal(missing.kind, "retryable");
   assert.equal(missing.status, "not-found");
+  assert.equal(createSubmissionBlocked(missing), false);
+  const retryable = classifyMatchCreateOperationStatus({
+    status: 202,
+    data: {
+      retryable: true,
+      operation: { operationId, status: "pending", claimStatus: "pending" },
+    },
+  });
+  assert.equal(retryable.kind, "retryable");
+  assert.equal(retryable.operationId, operationId);
+  assert.equal(createSubmissionBlocked(retryable), false, "only a server-confirmed tokenless reservation allows same-ID retry");
+  const untrustedRetryable = classifyMatchCreateOperationStatus({
+    status: 404,
+    data: { retryable: true, operation: { operationId, status: "not-found" } },
+  });
+  assert.equal(untrustedRetryable.kind, "unresolved");
+  assert.equal(untrustedRetryable.status, "not-found");
   const failed = await reconcilePendingMatchCreate(pending, async () => { throw new Error("offline"); });
   assert.equal(failed.kind, "unresolved");
   assert.equal(failed.status, "unavailable");
@@ -156,4 +174,67 @@ test("missing or malformed administrator identity fails closed without deleting 
   assert.equal(readPendingMatchCreate("admin@example.com", storage).kind, "unavailable");
   assert.throws(() => persistPendingMatchCreate({ operationId }, null, storage));
   assert.equal(readPendingMatchCreate(adminA, storage).kind, "pending");
+});
+
+test("Axios 404 MATCH_OPERATION_NOT_FOUND unlocks retry with same operationId while 503/network stays blocked", async () => {
+  const storage = memoryStorage();
+  persistPendingMatchCreate({ operationId }, adminA, storage);
+
+  // Axios rejects on HTTP 404 with error.response populated
+  const axios404 = Object.assign(new Error("Request failed with status code 404"), {
+    response: {
+      status: 404,
+      data: { success: false, code: "MATCH_OPERATION_NOT_FOUND", operation: { operationId, status: "not-found" } },
+    },
+  });
+  const notFound = await reconcilePendingMatchCreate({ operationId }, async () => { throw axios404; });
+  assert.equal(notFound.kind, "retryable");
+  assert.equal(notFound.status, "not-found");
+  assert.equal(notFound.operationId, operationId);
+  assert.equal(createSubmissionBlocked(notFound), false);
+
+  // Discarding is permitted ONLY for confirmed not-found, never for unavailable/pending
+  assert.equal(discardUnreservedMatchCreate(adminA, operationId, "unavailable", storage), false);
+  assert.equal(discardUnreservedMatchCreate(adminA, operationId, "pending", storage), false);
+  assert.equal(readPendingMatchCreate(adminA, storage).kind, "pending");
+  assert.equal(discardUnreservedMatchCreate(adminA, operationId, "not-found", storage), true);
+  assert.equal(readPendingMatchCreate(adminA, storage).kind, "none");
+
+  // Network error or 503 remains unresolved & unavailable (never discarded)
+  persistPendingMatchCreate({ operationId }, adminA, storage);
+  const axios503 = Object.assign(new Error("Service Unavailable"), {
+    response: { status: 503, data: { code: "MATCH_OPERATION_RECONCILIATION_UNAVAILABLE" } },
+  });
+  const unavailable503 = await reconcilePendingMatchCreate({ operationId }, async () => { throw axios503; });
+  assert.equal(unavailable503.kind, "unresolved");
+  assert.equal(unavailable503.status, "unavailable");
+  const timeoutErr = await reconcilePendingMatchCreate({ operationId }, async () => { throw new Error("timeout of 15000ms exceeded"); });
+  assert.equal(timeoutErr.kind, "unresolved");
+  assert.equal(timeoutErr.status, "unavailable");
+});
+
+test("reload while pending restores operationId and recovers an existing completed match", async () => {
+  const storage = memoryStorage();
+  persistPendingMatchCreate({ operationId }, adminA, storage);
+
+  // Simulated reload reads pending state and blocks new unrelated creates
+  const restored = readPendingMatchCreate(adminA, storage);
+  assert.equal(restored.kind, "pending");
+  assert.equal(restored.operation.operationId, operationId);
+  assert.equal(createSubmissionBlocked(restored), true);
+
+  // Reconciliation finds that backend already created the match
+  const recovered = await reconcilePendingMatchCreate(restored.operation, async () => ({
+    status: 200,
+    data: {
+      success: true,
+      operation: { operationId, matchId: "64a100000000000000000099", status: "completed", claimStatus: "not-required" },
+      match: { _id: "64a100000000000000000099" },
+    },
+  }));
+  assert.equal(recovered.kind, "terminal");
+  assert.equal(recovered.status, "completed");
+  assert.equal(recovered.matchId, "64a100000000000000000099");
+  assert.equal(clearPendingMatchCreate(adminA, operationId, recovered.status, storage), true);
+  assert.equal(readPendingMatchCreate(adminA, storage).kind, "none");
 });

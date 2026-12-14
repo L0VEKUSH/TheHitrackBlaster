@@ -12,6 +12,7 @@ import {
 import {
   clearPendingMatchCreate,
   createSubmissionBlocked,
+  discardUnreservedMatchCreate,
   persistPendingMatchCreate,
   readPendingMatchCreate,
   reconcilePendingMatchCreate,
@@ -293,6 +294,23 @@ export default function AdminMatchForm() {
       matchId: result.matchId || operation.matchId || "",
       createdAt: operation.createdAt,
     };
+    if (result.kind === "retryable") {
+      try {
+        persistPendingMatchCreate(unresolvedOperation, recoveryAdminId);
+        assignmentOperationIds.current.set("create", unresolvedOperation.operationId);
+        setCreateRecoveryAdminId(recoveryAdminId);
+        setCreateRecovery({ ...result, ...unresolvedOperation, kind: "retryable" });
+        setSubmissionBlocked(false);
+        setCreateRecoveryChecking(false);
+        return { ...result, ...unresolvedOperation, kind: "retryable" };
+      } catch {
+        setCreateRecoveryAdminId(recoveryAdminId);
+        setCreateRecovery({ ...result, ...unresolvedOperation, kind: "unavailable", status: "local-storage-unavailable" });
+        setSubmissionBlocked(true);
+        setCreateRecoveryChecking(false);
+        return { ...result, ...unresolvedOperation, kind: "unresolved" };
+      }
+    }
     try {
       persistPendingMatchCreate(unresolvedOperation, recoveryAdminId);
       setCreateRecoveryAdminId(recoveryAdminId);
@@ -396,6 +414,9 @@ export default function AdminMatchForm() {
         else delete payload.tournament;
       }
       const operationKey = targetMatchId ? `match:${targetMatchId}` : "create";
+      if (!targetMatchId && createRecoveryAdminId === submittedAdminId && createRecovery?.kind === "retryable") {
+        assignmentOperationIds.current.set("create", createRecovery.operationId);
+      }
       if (!assignmentOperationIds.current.has(operationKey)) {
         assignmentOperationIds.current.set(operationKey, globalThis.crypto.randomUUID());
       }
@@ -538,6 +559,10 @@ export default function AdminMatchForm() {
             operationId: createOperation.operationId, matchId: recovered.matchId || createOperation.matchId,
             pending: [], tournamentRecoveryNeeded: false,
           });
+        } else if (recovered.kind === "retryable") {
+          const serverMessage = err?.response?.data?.message;
+          setPartialSuccess(null);
+          setError(serverMessage || "The create request did not reserve an operation on the server. You can safely retry with the same operation ID.");
         } else if (recovered.kind !== "terminal") {
           setPartialSuccess({
             kind: "uncertain", confirmedSaved: false, blockResubmission: true,
@@ -656,6 +681,8 @@ export default function AdminMatchForm() {
               <p>The previous create operation is tombstoned because its match was deleted. Replaying that operation cannot recreate it.</p>
             ) : visibleCreateRecovery.status === "failed" ? (
               <p>The previous create operation and its assignment cleanup are confirmed failed. You can correct the form and start a new operation.</p>
+            ) : visibleCreateRecovery.kind === "retryable" ? (
+              <p>No Match write lease or Match is present. Re-enter the original match details and submit to retry this same operation ID. A changed payload will remain a conflict.</p>
             ) : (
               <p>The previous match create may still have succeeded. Reconcile its original operation before starting another create.</p>
             )}
@@ -670,6 +697,24 @@ export default function AdminMatchForm() {
               {visibleCreateRecovery.operationId && visibleCreateRecovery.status !== "completed" && visibleCreateRecovery.status !== "deleted" && visibleCreateRecovery.status !== "failed" && (
                 <button type="button" disabled={createRecoveryChecking} onClick={() => reconcileCreateRecovery(visibleCreateRecovery.operation || visibleCreateRecovery)} className="underline disabled:opacity-50">
                   {createRecoveryChecking ? "Checking operation…" : "Check create status"}
+                </button>
+              )}
+              {visibleCreateRecovery.kind === "retryable" && visibleCreateRecovery.status === "not-found" && (
+                <button
+                  type="button"
+                  disabled={createRecoveryChecking || saving}
+                  onClick={() => {
+                    if (discardUnreservedMatchCreate(adminId, visibleCreateRecovery.operationId, visibleCreateRecovery.status)) {
+                      assignmentOperationIds.current.delete("create");
+                      setCreateRecovery(null);
+                      setSubmissionBlocked(false);
+                      setPartialSuccess(null);
+                      setError("");
+                    }
+                  }}
+                  className="underline disabled:opacity-50"
+                >
+                  Discard unstarted operation
                 </button>
               )}
               <Link className="underline" to="/admin/matches">Open match list</Link>

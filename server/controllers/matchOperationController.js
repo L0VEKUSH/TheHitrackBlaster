@@ -1,7 +1,12 @@
 "use strict";
 
+const mongoose = require("mongoose");
+const Match = require("../models/Match");
 const claims = require("../utils/tournamentAssignmentClaims");
 const ledger = require("../utils/matchOperationLedger");
+
+const deterministicMatchIdForOperation = (operationId) =>
+  new mongoose.Types.ObjectId(operationId.replace(/-/g, "").slice(0, 24));
 
 exports.getMatchOperation = async (req, res) => {
   const operationId = String(req.params.operationId || "").toLowerCase();
@@ -12,11 +17,56 @@ exports.getMatchOperation = async (req, res) => {
   try {
     const current = await ledger.loadMatchOperation(operationId);
     if (!current) {
+      const deterministicId = deterministicMatchIdForOperation(operationId);
+      const existingMatch = await Match.findOne({
+        $or: [{ _id: deterministicId }, { creationOperationId: operationId }],
+      })
+        .select("_id tournament creationOperationId")
+        .lean();
+
+      if (existingMatch) {
+        if (existingMatch.creationOperationId && existingMatch.creationOperationId !== operationId) {
+          return res.status(409).json({
+            success: false,
+            code: "MATCH_OPERATION_CONFLICT",
+            operation: { operationId, matchId: String(existingMatch._id), status: "conflict", claimStatus: "unknown" },
+            message: "The deterministic Match ID belongs to a different operation.",
+          });
+        }
+        const activeClaims = await claims.findAssignmentOperationClaims(operationId);
+        const claimStatus = activeClaims.length
+          ? "release-pending"
+          : existingMatch.tournament ? "released" : "not-required";
+        const recoveredOp = {
+          operationId,
+          operationType: "match-create",
+          matchId: String(existingMatch._id),
+          sourceTournamentId: null,
+          destinationTournamentId: existingMatch.tournament ? String(existingMatch.tournament) : null,
+          status: "completed",
+          claimStatus,
+        };
+        if (claimStatus === "release-pending") {
+          return res.status(202).json({
+            success: true,
+            operation: recoveredOp,
+            match: { _id: String(existingMatch._id) },
+            message: "The Match exists, but assignment claim release remains pending.",
+          });
+        }
+        return res.json({
+          success: true,
+          operation: recoveredOp,
+          match: { _id: String(existingMatch._id) },
+        });
+      }
+
       return res.status(404).json({
         success: false,
         code: "MATCH_OPERATION_NOT_FOUND",
         operation: { operationId, status: "not-found" },
-        message: "No durable operation record is visible. This does not prove that an uncertain write never persisted; keep the operation blocked and reconcile it.",
+        matchExists: false,
+        message: "No durable operation record or Match was found for this operation ID.",
       });
     }
 
@@ -35,10 +85,15 @@ exports.getMatchOperation = async (req, res) => {
       });
     }
     if (["pending", "uncertain", "creating", "deleting"].includes(outcome?.kind || record.status)) {
+      const retryableReservation = outcome?.kind === "pending" &&
+        outcome.record?.status === "pending" && !outcome.record?.stateToken && !outcome.match;
       return res.status(202).json({
         success: false,
         operation: publicRecord,
-        message: "The operation remains pending or uncertain. Do not submit a new operation ID for this action.",
+        retryable: retryableReservation,
+        message: retryableReservation
+          ? "No Match write lease or Match is present. Retry the same operation ID with the original payload; changed payloads remain a conflict."
+          : "The operation remains pending or uncertain. Do not submit a new operation ID for this action.",
       });
     }
 

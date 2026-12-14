@@ -72,6 +72,20 @@ export const clearPendingMatchCreate = (adminId, operationId, terminalStatus, st
   }
 };
 
+export const discardUnreservedMatchCreate = (adminId, operationId, confirmedStatus, storage) => {
+  if (confirmedStatus !== "not-found") return false;
+  const storageKey = keyForAdmin(adminId);
+  if (!storageKey) return false;
+  const pending = readPendingMatchCreate(adminId, storage);
+  if (pending.kind !== "pending" || pending.operation.operationId !== String(operationId || "").toLowerCase()) return false;
+  try {
+    storageOf(storage).removeItem(storageKey);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 export const classifyMatchCreateOperationStatus = (response) => {
   const body = response?.data;
   const operation = body?.operation;
@@ -85,6 +99,24 @@ export const classifyMatchCreateOperationStatus = (response) => {
       status: "conflict",
       operationId: String(operationId),
       matchId: String(matchId),
+      claimStatus,
+    };
+  }
+  if (response?.status === 202 && body?.retryable === true && status === "pending") {
+    return {
+      kind: "retryable",
+      status: "retryable",
+      operationId: String(operationId),
+      matchId: String(matchId),
+      claimStatus,
+    };
+  }
+  if (response?.status === 404 && body?.code === "MATCH_OPERATION_NOT_FOUND" && !matchId) {
+    return {
+      kind: "retryable",
+      status: "not-found",
+      operationId: String(operationId),
+      matchId: "",
       claimStatus,
     };
   }
@@ -114,7 +146,20 @@ export const reconcilePendingMatchCreate = async (operation, getOperationStatus)
       operationId: result.operationId || operation.operationId,
       matchId: result.matchId || operation.matchId || "",
     };
-  } catch {
+  } catch (error) {
+    if (error?.response) {
+      const result = classifyMatchCreateOperationStatus(error.response);
+      if (result.operationId && result.operationId.toLowerCase() !== operation.operationId.toLowerCase()) {
+        return { kind: "unresolved", status: "operation-id-mismatch", operationId: operation.operationId, matchId: operation.matchId || "" };
+      }
+      if (result.kind === "retryable" || result.status === "conflict") {
+        return {
+          ...result,
+          operationId: result.operationId || operation.operationId,
+          matchId: result.matchId || operation.matchId || "",
+        };
+      }
+    }
     return { kind: "unresolved", status: "unavailable", operationId: operation.operationId, matchId: operation.matchId || "" };
   }
 };

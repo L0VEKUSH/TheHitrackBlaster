@@ -29,9 +29,11 @@ const fixture = () => {
   const operationFixture = installInMemoryMatchOperationLedger();
   const originals = {
     matchFindById: Match.findById,
+    matchFindOne: Match.findOne,
     matchCreate: Match.create,
     matchFindByIdAndDelete: Match.findByIdAndDelete,
     tournamentFind: Tournament.find,
+    tournamentFindById: Tournament.findById,
     tournamentUpdateMany: Tournament.updateMany,
     acquire: claims.acquireTournamentAssignmentClaims,
     findClaims: claims.findAssignmentOperationClaims,
@@ -45,6 +47,19 @@ const fixture = () => {
   Match.findById = (id) => ({
     select() { return this; },
     lean: async () => matches.get(String(id)) || null,
+  });
+  Match.findOne = (query = {}) => ({
+    select() { return this; },
+    lean: async () => {
+      const clauses = Array.isArray(query?.$or) ? query.$or : [query];
+      for (const m of matches.values()) {
+        for (const clause of clauses) {
+          if (clause._id && String(m._id) === String(clause._id)) return m;
+          if (clause.creationOperationId && m.creationOperationId === clause.creationOperationId) return m;
+        }
+      }
+      return null;
+    },
   });
   Match.create = async (data) => {
     createCount += 1;
@@ -64,6 +79,14 @@ const fixture = () => {
     sort() { return this; },
     lean: async () => [],
   });
+  Tournament.findById = (id) => {
+    const doc = { _id: id, format: "T20", allowMixedFormats: true };
+    return {
+      select() { return Promise.resolve(doc); },
+      lean: async () => doc,
+      then(resolve, reject) { return Promise.resolve(doc).then(resolve, reject); },
+    };
+  };
   Tournament.updateMany = async () => ({ acknowledged: true, matchedCount: 0, modifiedCount: 0 });
   claims.acquireTournamentAssignmentClaims = async (operation) => {
     const ids = [...new Set([operation.sourceTournamentId, operation.destinationTournamentId].filter(Boolean))].sort();
@@ -105,9 +128,11 @@ const fixture = () => {
     restore() {
       operationFixture.restore();
       Match.findById = originals.matchFindById;
+      Match.findOne = originals.matchFindOne;
       Match.create = originals.matchCreate;
       Match.findByIdAndDelete = originals.matchFindByIdAndDelete;
       Tournament.find = originals.tournamentFind;
+      Tournament.findById = originals.tournamentFindById;
       Tournament.updateMany = originals.tournamentUpdateMany;
       claims.acquireTournamentAssignmentClaims = originals.acquire;
       claims.findAssignmentOperationClaims = originals.findClaims;
@@ -944,6 +969,45 @@ test("create-operation status endpoint returns safe public state and never the r
 
     const serialized = serializeMatch({ _id: "m", creationRequestHash: "private-hash" });
     assert.equal(Object.hasOwn(serialized, "creationRequestHash"), false);
+  } finally {
+    f.restore();
+  }
+});
+
+test("getMatchOperation recovers an existing Match even if MatchOperation ledger row is absent", async () => {
+  const f = fixture();
+  const operationId = newId(250);
+  const deterministicId = new mongoose.Types.ObjectId(operationId.replace(/-/g, "").slice(0, 24));
+  try {
+    const missing = responseRecorder();
+    await matchOperationController.getMatchOperation({ params: { operationId } }, missing);
+    assert.equal(missing.statusCode, 404);
+    assert.equal(missing.body.code, "MATCH_OPERATION_NOT_FOUND");
+    assert.equal(missing.body.matchExists, false);
+
+    f.matches.set(String(deterministicId), {
+      _id: deterministicId,
+      teamA: "Alpha",
+      teamB: "Beta",
+      creationOperationId: operationId,
+    });
+    const response = responseRecorder();
+    await matchOperationController.getMatchOperation({ params: { operationId } }, response);
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.body.success, true);
+    assert.equal(response.body.operation.status, "completed");
+    assert.equal(response.body.match._id, String(deterministicId));
+
+    f.matches.set(String(deterministicId), {
+      _id: deterministicId,
+      teamA: "Alpha",
+      teamB: "Beta",
+      creationOperationId: newId(251),
+    });
+    const conflict = responseRecorder();
+    await matchOperationController.getMatchOperation({ params: { operationId } }, conflict);
+    assert.equal(conflict.statusCode, 409);
+    assert.equal(conflict.body.code, "MATCH_OPERATION_CONFLICT");
   } finally {
     f.restore();
   }
